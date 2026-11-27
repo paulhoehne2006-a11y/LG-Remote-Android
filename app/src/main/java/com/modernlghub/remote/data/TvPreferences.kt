@@ -123,6 +123,11 @@ class TvPreferences(context: Context) {
         }
     }
 
+    /** Last device list from the hub (raw JSON), so the smart-home widget can draw at once. */
+    var smartHomeCache: String
+        get() = prefs.getString("smarthome_cache", "") ?: ""
+        set(value) = prefs.edit().putString("smarthome_cache", value).apply()
+
     companion object {
         const val DEFAULT_IP = ""   // no built-in address: first run asks for it or searches the LAN
         const val PREFS_FILE = "modern_lg_remote_prefs"

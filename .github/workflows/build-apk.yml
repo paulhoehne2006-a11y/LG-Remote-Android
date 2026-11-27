@@ -41,18 +41,43 @@ jobs:
             app/build/reports/tests/
             app/build/reports/lint-results-debug.html
 
+      - name: Release signing key
+        # Repository secrets; absent on forks and pull requests, then the debug key is used.
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "RELEASE_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "Signing with the stable release key"
+          else
+            echo "::warning::RELEASE_KEYSTORE_B64 not set - APK is signed with a throw-away debug key, in-app updates cannot install over it"
+          fi
+
       - name: Build release APK
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Collect APK
         run: |
           mkdir -p build-artifacts
           cp app/build/outputs/apk/release/*.apk build-artifacts/LG-Remote.apk
+          # Read by the app's update check (UpdateChecker): what "latest" contains.
+          meta=app/build/outputs/apk/release/output-metadata.json
+          jq -n --argjson code "$(jq '.elements[0].versionCode' $meta)" \
+                --arg name "$(jq -r '.elements[0].versionName' $meta)" \
+                --arg sha "$GITHUB_SHA" \
+                --argjson size "$(stat -c %s build-artifacts/LG-Remote.apk)" \
+                '{versionCode: $code, versionName: $name, sha: $sha, size: $size}' > build-artifacts/version.json
+          cat build-artifacts/version.json
 
       - uses: actions/upload-artifact@v4
         with:
           name: LG-Remote-APK
-          path: build-artifacts/LG-Remote.apk
+          path: |
+            build-artifacts/LG-Remote.apk
+            build-artifacts/version.json
 
       - name: Publish "latest" release
         uses: softprops/action-gh-release@v2
@@ -66,6 +91,8 @@ jobs:
             **Installation:** `LG-Remote.apk` auf dem Handy herunterladen und öffnen
             (ggf. „Installation aus dieser Quelle zulassen“). Voraussetzung ist der
             Modern-LG-Hub (`server.py`, Port 8080) auf dem Fernseher.
-          files: build-artifacts/LG-Remote.apk
+          files: |
+            build-artifacts/LG-Remote.apk
+            build-artifacts/version.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -19,8 +19,24 @@ android {
         applicationId = "com.modernlghub.remote"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.4.1"
+        versionCode = 8
+        versionName = "2.5.0"
+    }
+
+    // Stable release key for in-app updates: CI writes it from the repository secrets
+    // RELEASE_KEYSTORE_B64 / RELEASE_KEYSTORE_PASSWORD (see .github/workflows/build-apk.yml).
+    // Without them (local builds, forks) the release falls back to the debug key as before.
+    val releaseKeystore = System.getenv("RELEASE_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.isFile }
+    val releaseKeystorePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD").orEmpty()
+    signingConfigs {
+        if (releaseKeystore != null && releaseKeystorePassword.isNotEmpty()) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = releaseKeystorePassword
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "lgremote"
+                keyPassword = releaseKeystorePassword
+            }
+        }
     }
 
     buildTypes {
@@ -30,8 +46,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Sideload build: signed with the debug key so it installs without a keystore.
-            signingConfig = signingConfigs.getByName("debug")
+            // Sideload build: the stable release key when CI provides it, otherwise the debug key.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

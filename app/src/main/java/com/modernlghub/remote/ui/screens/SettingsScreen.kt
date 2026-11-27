@@ -63,6 +63,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import android.net.Uri
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.modernlghub.remote.data.AppUpdater
+import com.modernlghub.remote.data.UpdateInfo
+import com.modernlghub.remote.data.UpdateState
 import com.modernlghub.remote.BuildConfig
 import com.modernlghub.remote.R
 import com.modernlghub.remote.data.Connection
@@ -114,6 +122,7 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
     var hwVolume by remember { mutableStateOf(prefs.hardwareVolumeEnabled) }
     var live by remember { mutableStateOf(prefs.liveNotificationEnabled) }
     var slots by remember { mutableStateOf(prefs.widgetSlots()) }
+    val update by AppUpdater.state.collectAsStateWithLifecycle()
     fun notificationsAllowed() = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     var notificationsBlocked by remember { mutableStateOf(live && !notificationsAllowed()) }
@@ -213,6 +222,14 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
         },
         pairingFeedback = pairingFeedback,
         version = "${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
+        update = update,
+        onCheckUpdate = { scope.launch { AppUpdater.check() } },
+        onInstallUpdate = { info -> scope.launch { AppUpdater.install(context, info) } },
+        onAllowInstalls = {
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+        },
         onBack = leave,
         modifier = modifier,
     )
@@ -248,6 +265,10 @@ fun SettingsContent(
     version: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    update: UpdateState = UpdateState.Idle,
+    onCheckUpdate: () -> Unit = {},
+    onInstallUpdate: (UpdateInfo) -> Unit = {},
+    onAllowInstalls: () -> Unit = {},
 ) {
     Column(
         modifier
@@ -366,11 +387,68 @@ fun SettingsContent(
             }
 
             Spacer(Modifier.height(Spacing.xl))
-            Text(
-                version,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextTertiary,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
+            SectionLabel("App")
+            Group { UpdateSection(version, update, onCheckUpdate, onInstallUpdate, onAllowInstalls) }
+        }
+    }
+}
+
+/** Installed version, update check and install (see [AppUpdater]). */
+@Composable
+private fun UpdateSection(
+    version: String,
+    update: UpdateState,
+    onCheck: () -> Unit,
+    onInstall: (UpdateInfo) -> Unit,
+    onAllowInstalls: () -> Unit,
+) {
+    Text(version, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+    Spacer(Modifier.height(Spacing.xs))
+    val (line, color) = when (update) {
+        UpdateState.Idle -> "Updates kommen von GitHub (aktueller Stand von main)." to TextTertiary
+        UpdateState.Checking -> "Suche nach Updates …" to TextSecondary
+        UpdateState.UpToDate -> "Du hast die neueste Version." to StatusOn
+        is UpdateState.Available -> "Version ${update.info.versionName} ist verfügbar." to Accent
+        is UpdateState.Downloading -> "Lade ${update.info.versionName} … ${(update.progress * 100).toInt()} %" to TextSecondary
+        is UpdateState.Installing -> "Bestätige die Installation im Android-Dialog." to TextSecondary
+        is UpdateState.NeedsPermission -> "Erlaube dieser App einmal, Apps zu installieren, und tippe dann noch mal auf „Installieren“." to StatusWarn
+        is UpdateState.Failed -> update.message to StatusOff
+    }
+    Text(
+        line,
+        style = MaterialTheme.typography.bodySmall,
+        color = color,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    if (update is UpdateState.Downloading) {
+        Spacer(Modifier.height(Spacing.s))
+        LinearProgressIndicator(
+            progress = { update.progress },
+            modifier = Modifier.fillMaxWidth(),
+            color = Accent,
+            trackColor = Hairline,
+        )
+    }
+    Spacer(Modifier.height(Spacing.m))
+    val target = when (update) {
+        is UpdateState.Available -> update.info
+        is UpdateState.NeedsPermission -> update.info
+        is UpdateState.Failed -> update.info
+        else -> null
+    }
+    ButtonRow {
+        if (target != null) {
+            PrimaryButton("Installieren", icon = Icons.Rounded.SystemUpdate, onClick = { onInstall(target) })
+        }
+        if (update is UpdateState.NeedsPermission) {
+            SecondaryButton("Erlauben", onClick = onAllowInstalls)
+        } else {
+            val busy = update is UpdateState.Checking || update is UpdateState.Downloading || update is UpdateState.Installing
+            SecondaryButton(
+                if (update is UpdateState.Checking) "Suche …" else "Nach Updates suchen",
+                icon = if (busy) null else Icons.Rounded.Refresh,
+                enabled = !busy,
+                onClick = onCheck,
             )
         }
     }

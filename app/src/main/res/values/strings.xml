@@ -16,4 +16,9 @@
     <string name="shortcut_pc_long">Auf PC (HDMI 1) umschalten</string>
     <string name="shortcut_audio_short">Denon ⇄ TV</string>
     <string name="shortcut_audio_long">Audioausgabe zwischen Denon und TV wechseln</string>
+    <string name="smarthome_widget_title">Smart Home</string>
+    <string name="smarthome_widget_label">Smart Home</string>
+    <string name="smarthome_widget_description">Lampen und Steckdosen mit einem Tipp schalten</string>
+    <string name="smarthome_widget_refresh">Aktualisieren</string>
+    <string name="smarthome_widget_empty">Noch keine Geräte. Tippe auf Aktualisieren, während du im WLAN bist.</string>
 </resources>

@@ -34,6 +34,10 @@ einmalige Kopplung am TV, nur Gemini nutzt die Google-Cloud.
 **System-Integration (One UI)**
 - Schnelleinstellungs-Kachel öffnet die Mini-Fernbedienung; 2×2-Widget mit vier frei belegbaren Tasten
   (Aktionen direkt, die Taste „Remote“ öffnet die Mini-Fernbedienung, der Kopf die App)
+- Smart-Home-Widget (4×2, frei skalierbar): alle Lampen und Steckdosen als Kacheln, ein Tipp schaltet;
+  zeigt Lampenfarbe und Helligkeit, zeichnet sofort aus dem Zwischenspeicher und fragt den Hub nur im Heimnetz
+- Updates in der App: **Einstellungen → App → Nach Updates suchen** (prüft beim Start höchstens alle 6 h
+  von selbst); lädt die APK aus dem Release `latest` und übergibt sie an den Android-Installer
 - Optionale *Live-Steuerung*: Steuerung im Sperrbildschirm / in der Now Bar, die Medienlautstärke
   regelt den TV; fragt den TV nur im Heimnetz (WLAN/Ethernet) ab und seltener, solange er aus ist
 - App-Verknüpfungen und Ziel für *Modi und Routinen*
@@ -60,7 +64,23 @@ Bildschirmfotos in `docs/screenshots/` neu erzeugen (JVM, ohne Gerät):
 ```
 
 JDK 21 und Android SDK 35. Jeder Push baut in GitHub Actions eine APK (Artefakt);
-Pushes auf `main` aktualisieren zusätzlich das Release `latest`.
+Pushes auf `main` aktualisieren zusätzlich das Release `latest` (`LG-Remote.apk` + `version.json`
+für die Update-Prüfung der App).
+
+### Fester Signierschlüssel (für Updates in der App)
+
+Android installiert ein Update nur über die vorhandene App, wenn beide mit demselben Schlüssel
+signiert sind. Die CI signiert mit dem Schlüssel aus zwei Repository-Secrets
+(*Settings → Secrets and variables → Actions*):
+
+| Secret | Inhalt |
+| --- | --- |
+| `RELEASE_KEYSTORE_B64` | Keystore (PKCS12, Alias `lgremote`) als Base64 |
+| `RELEASE_KEYSTORE_PASSWORD` | Passwort von Keystore und Schlüssel |
+
+Fehlen sie (Forks, lokale Builds), wird wie früher mit einem wechselnden Debug-Schlüssel signiert –
+dann muss die App vor jedem Update deinstalliert werden. Den Keystore sicher aufbewahren: ohne ihn
+lassen sich keine Updates mehr über die installierte App spielen.
 
 ## Aufbau
 

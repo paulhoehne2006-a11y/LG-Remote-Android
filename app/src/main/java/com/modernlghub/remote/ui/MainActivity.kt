@@ -28,6 +28,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.platform.LocalContext
+import com.modernlghub.remote.data.AppUpdater
+import com.modernlghub.remote.data.UpdateState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -152,6 +157,18 @@ private fun MainContent(repo: TvRepository) {
     val onIntent = remember(repo) { { intent: RemoteIntent -> repo.handle(intent) } }
 
     LaunchedEffect(Unit) { repo.messages.collect { snackbar.showSnackbar(it) } }
+    val appContext = LocalContext.current.applicationContext
+    LaunchedEffect(Unit) {
+        AppUpdater.autoCheck(appContext)
+        val update = AppUpdater.state.value as? UpdateState.Available ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar(
+            "Update ${update.info.versionName} verfügbar",
+            actionLabel = "Ansehen",
+            withDismissAction = true,
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) showSettings = true
+    }
     LaunchedEffect(tab, showSettings) { if (tab == 2 && !showSettings) smartHome.reload() }
     BackHandler(enabled = !showSettings && tab != 0) { tab = 0 }
 

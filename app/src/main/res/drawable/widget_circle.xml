@@ -1,0 +1,4 @@
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <!-- Recoloured per device with setColorFilter (lamp colour when on, surface when off). -->
+    <solid android:color="#FFFFFFFF" />
+</shape>

@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.modernlghub.remote.system.SmartHomeWidgetProvider
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -501,7 +502,21 @@ class TvRepository private constructor(private val appContext: Context) {
         // Hubs before the local smart-home control only know the old SmartThings path.
         if (res is HubResult.Rejected && res.code == 404) res = api.get(HubPaths.LEGACY_SMARTTHINGS_DEVICES, HubApi.TIMEOUT_SMARTHOME)
         val body = (res as? HubResult.Ok)?.body ?: return null
-        return runCatching { SmartDevice.parseList(body) }.getOrNull()
+        val list = runCatching { SmartDevice.parseList(body) }.getOrNull() ?: return null
+        prefs.smartHomeCache = body
+        SmartHomeWidgetProvider.notifyChanged(appContext)
+        return list
+    }
+
+    /** Keeps the widget's copy of the device list in step with a successful switch. */
+    private fun cacheChange(id: String, on: Boolean, brightness: Int? = null, color: String? = null) {
+        val cached = prefs.smartHomeCache
+        if (cached.isBlank()) return
+        val updated = SmartHomeCache.withChange(cached, id, on, brightness, color)
+        if (updated != cached) {
+            prefs.smartHomeCache = updated
+            SmartHomeWidgetProvider.notifyChanged(appContext)
+        }
     }
 
     /** Toggle a lamp or plug; returns the new on-state, or null on failure. */
@@ -511,7 +526,10 @@ class TvRepository private constructor(private val appContext: Context) {
         if (res is HubResult.Rejected && res.code == 404) res = api.post(HubPaths.LEGACY_SMARTTHINGS_TOGGLE, body, HubApi.TIMEOUT_SMARTHOME)
         val json = smartHomeResult(res) ?: return null
         val state = json.str("new_state").ifBlank { json.str("state") }.trim()
-        return if (state.isBlank()) null else state.equals("on", ignoreCase = true)
+        if (state.isBlank()) return null
+        val on = state.equals("on", ignoreCase = true)
+        cacheChange(id, on)
+        return on
     }
 
     /**
@@ -534,7 +552,9 @@ class TvRepository private constructor(private val appContext: Context) {
             notify("Hub zu alt für Helligkeit/Farbe – bitte Hub aktualisieren")
             return false
         }
-        return smartHomeResult(res) != null
+        val ok = smartHomeResult(res) != null
+        if (ok) cacheChange(id, on, brightness?.coerceIn(10, 100), color)
+        return ok
     }
 
     /** The hub's JSON answer, or null (with a message) when it failed. */

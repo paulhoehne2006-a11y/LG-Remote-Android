@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- In-app update: hands the downloaded APK to PackageInstaller (the user confirms). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Speech recognition for the assistant (RecognizerIntent). -->
     <queries>
@@ -98,6 +100,32 @@
         <receiver
             android:name=".system.TvActionReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".system.UpdateInstallReceiver"
+            android:exported="false" />
+
+        <!-- Smart-home widget: provider exported for the system, taps handled by the private receiver. -->
+        <receiver
+            android:name=".system.SmartHomeWidgetProvider"
+            android:exported="true"
+            android:label="@string/smarthome_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_smarthome_info" />
+        </receiver>
+
+        <receiver
+            android:name=".system.SmartHomeWidgetReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".system.SmartHomeWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
 
         <!-- Exported because the system delivers widget updates; it does not act on clicks. -->
         <receiver
