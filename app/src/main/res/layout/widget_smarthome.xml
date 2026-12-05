@@ -16,7 +16,7 @@
         android:orientation="horizontal"
         android:paddingStart="8dp"
         android:paddingEnd="2dp"
-        android:paddingBottom="4dp">
+        android:paddingBottom="5dp">
 
         <TextView
             android:id="@+id/sh_title"
@@ -40,11 +40,11 @@
 
         <ImageView
             android:id="@+id/sh_refresh"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
             android:background="@drawable/widget_button_bg"
             android:contentDescription="@string/smarthome_widget_refresh"
-            android:padding="7dp"
+            android:padding="6dp"
             android:src="@drawable/ic_refresh"
             android:tint="@color/text_secondary" />
     </LinearLayout>
@@ -58,11 +58,11 @@
             android:id="@+id/sh_grid"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:columnWidth="76dp"
-            android:horizontalSpacing="6dp"
+            android:columnWidth="64dp"
+            android:horizontalSpacing="5dp"
             android:numColumns="auto_fit"
             android:stretchMode="columnWidth"
-            android:verticalSpacing="6dp" />
+            android:verticalSpacing="5dp" />
 
         <TextView
             android:id="@+id/sh_empty"

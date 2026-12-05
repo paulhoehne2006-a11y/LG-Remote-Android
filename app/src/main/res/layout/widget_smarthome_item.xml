@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/item_root"
     android:layout_width="match_parent"
-    android:layout_height="84dp"
+    android:layout_height="66dp"
     android:background="@drawable/widget_device_bg"
     android:gravity="center"
     android:orientation="vertical"
@@ -10,8 +10,8 @@
     android:paddingEnd="6dp">
 
     <FrameLayout
-        android:layout_width="34dp"
-        android:layout_height="34dp">
+        android:layout_width="28dp"
+        android:layout_height="28dp">
 
         <ImageView
             android:id="@+id/item_circle"
@@ -22,8 +22,8 @@
 
         <ImageView
             android:id="@+id/item_icon"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
             android:layout_gravity="center"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_bulb" />
@@ -33,11 +33,11 @@
         android:id="@+id/item_name"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="3dp"
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/text_primary"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
     <TextView
         android:id="@+id/item_state"

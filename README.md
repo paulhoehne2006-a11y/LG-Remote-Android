@@ -34,7 +34,7 @@ einmalige Kopplung am TV, nur Gemini nutzt die Google-Cloud.
 **System-Integration (One UI)**
 - Schnelleinstellungs-Kachel öffnet die Mini-Fernbedienung; 2×2-Widget mit vier frei belegbaren Tasten
   (Aktionen direkt, die Taste „Remote“ öffnet die Mini-Fernbedienung, der Kopf die App)
-- Smart-Home-Widget (4×2, frei skalierbar): alle Lampen und Steckdosen als Kacheln, ein Tipp schaltet;
+- Smart-Home-Widget (2×2, frei skalierbar): alle Lampen und Steckdosen als Kacheln, ein Tipp schaltet;
   zeigt Lampenfarbe und Helligkeit, zeichnet sofort aus dem Zwischenspeicher und fragt den Hub nur im Heimnetz
 - Updates in der App: **Einstellungen → App → Nach Updates suchen** (prüft beim Start höchstens alle 6 h
   von selbst); lädt die APK aus dem Release `latest` und übergibt sie an den Android-Installer
