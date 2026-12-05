@@ -1,5 +1,6 @@
 package com.modernlghub.remote.ui
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -32,6 +33,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.platform.LocalContext
 import com.modernlghub.remote.data.AppUpdater
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.modernlghub.remote.data.UpdateState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,6 +84,9 @@ class MainActivity : ComponentActivity() {
     private val repo by lazy { TvRepository.get(this) }
     private val haptics by lazy { Haptics(this) }
 
+    /** Tab asked for by a widget ("Smart Home"); consumed by [MainContent]. */
+    private val requestedTab = MutableStateFlow<Int?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Obsidian.toArgb()),
@@ -89,7 +94,22 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         if (repo.prefs.liveNotificationEnabled) TvPresenceService.start(this)
-        setContent { ModernLgTheme { MainContent(repo) } }
+        if (savedInstanceState == null) requestedTab.value = tabFrom(intent)
+        setContent { ModernLgTheme { MainContent(repo, requestedTab) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        tabFrom(intent)?.let { requestedTab.value = it }
+    }
+
+    /** Exported activity: anything but a known tab index is ignored. */
+    private fun tabFrom(intent: Intent?): Int? =
+        runCatching { intent?.getIntExtra(EXTRA_TAB, -1) }.getOrNull()?.takeIf { it in 0..3 }
+
+    companion object {
+        const val EXTRA_TAB = "com.modernlghub.remote.extra.TAB"
+        const val TAB_SMART_HOME = 2
     }
 
     /** Galaxy volume rocker → TV volume while the app is in front. */
@@ -135,10 +155,19 @@ private val TABS = listOf(
 private const val SETTINGS = -1
 
 @Composable
-private fun MainContent(repo: TvRepository) {
+private fun MainContent(repo: TvRepository, requestedTab: MutableStateFlow<Int?>) {
     val state by repo.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        requestedTab.collect { wanted ->
+            if (wanted != null) {
+                tab = wanted
+                showSettings = false
+                requestedTab.value = null
+            }
+        }
+    }
     var padMode by rememberSaveable { mutableIntStateOf(repo.prefs.touchpadMode) }
     var lightSheetFor by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }

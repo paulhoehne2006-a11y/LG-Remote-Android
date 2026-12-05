@@ -39,6 +39,17 @@
             android:textSize="12sp" />
 
         <ImageView
+            android:id="@+id/sh_all"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/widget_button_bg"
+            android:contentDescription="@string/smarthome_widget_all"
+            android:padding="6dp"
+            android:src="@drawable/ic_power"
+            android:visibility="gone" />
+
+        <ImageView
             android:id="@+id/sh_refresh"
             android:layout_width="28dp"
             android:layout_height="28dp"

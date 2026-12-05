@@ -69,6 +69,10 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.modernlghub.remote.data.AppUpdater
+import com.modernlghub.remote.data.SmartDevice
+import com.modernlghub.remote.data.SmartHomeCache
+import com.modernlghub.remote.system.SmartHomeWidgetProvider
+import com.modernlghub.remote.system.WidgetPrefs
 import com.modernlghub.remote.data.UpdateInfo
 import com.modernlghub.remote.data.UpdateState
 import com.modernlghub.remote.BuildConfig
@@ -123,6 +127,9 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
     var live by remember { mutableStateOf(prefs.liveNotificationEnabled) }
     var slots by remember { mutableStateOf(prefs.widgetSlots()) }
     val update by AppUpdater.state.collectAsStateWithLifecycle()
+    val widgetPrefs = remember { WidgetPrefs(context) }
+    val widgetDevices = remember { SmartHomeCache.devices(prefs.smartHomeCache) }
+    var favorites by remember { mutableStateOf(widgetPrefs.favorites) }
     fun notificationsAllowed() = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     var notificationsBlocked by remember { mutableStateOf(live && !notificationsAllowed()) }
@@ -222,6 +229,13 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
         },
         pairingFeedback = pairingFeedback,
         version = "${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
+        widgetDevices = widgetDevices,
+        favorites = favorites,
+        onFavorite = { id, on ->
+            favorites = if (on) favorites + id else favorites - id
+            widgetPrefs.favorites = favorites
+            SmartHomeWidgetProvider.notifyChanged(context)
+        },
         update = update,
         onCheckUpdate = { scope.launch { AppUpdater.check() } },
         onInstallUpdate = { info -> scope.launch { AppUpdater.install(context, info) } },
@@ -265,6 +279,9 @@ fun SettingsContent(
     version: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    widgetDevices: List<SmartDevice> = emptyList(),
+    favorites: List<String> = emptyList(),
+    onFavorite: (String, Boolean) -> Unit = { _, _ -> },
     update: UpdateState = UpdateState.Idle,
     onCheckUpdate: () -> Unit = {},
     onInstallUpdate: (UpdateInfo) -> Unit = {},
@@ -374,6 +391,35 @@ fun SettingsContent(
                 slots.forEachIndexed { index, action ->
                     if (index > 0) Divider()
                     SlotPicker("Taste ${index + 1}", action) { onSlot(index, it) }
+                }
+            }
+
+            Spacer(Modifier.height(Spacing.xl))
+            SectionLabel("Smart-Home-Widget (2×2)")
+            Group {
+                if (widgetDevices.isEmpty()) {
+                    Text(
+                        "Öffne einmal den Bereich Smart Home, dann kannst du hier Geräte fürs Widget auswählen.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                } else {
+                    Text(
+                        if (favorites.isEmpty()) "Keine Auswahl: das Widget zeigt alle Geräte."
+                        else "Das Widget zeigt nur die gewählten Geräte, in dieser Reihenfolge.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextTertiary,
+                    )
+                    Spacer(Modifier.height(Spacing.s))
+                    widgetDevices.forEachIndexed { i, d ->
+                        if (i > 0) Divider()
+                        val pos = favorites.indexOf(d.id)
+                        Toggle(
+                            if (pos >= 0) "${pos + 1}. ${d.name}" else d.name,
+                            listOfNotNull(d.room.ifBlank { null }, if (d.isPlug) "Steckdose" else "Lampe").joinToString(" · "),
+                            pos >= 0,
+                        ) { onFavorite(d.id, it) }
+                    }
                 }
             }
 

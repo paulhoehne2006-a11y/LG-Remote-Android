@@ -10,6 +10,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.modernlghub.remote.data.PollPolicy
 import com.modernlghub.remote.data.TvRepository
+import com.modernlghub.remote.system.MediaWidgetProvider
 import com.modernlghub.remote.system.TvRemoteWidgetProvider
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -52,6 +53,15 @@ class ModernLgApplication : Application(), ImageLoaderFactory {
                 .drop(1)
                 .debounce(WIDGET_DEBOUNCE_MS)
                 .collect { if (TvRemoteWidgetProvider.hasWidgets(this@ModernLgApplication)) TvRemoteWidgetProvider.refreshAll(this@ModernLgApplication, fetch = false) }
+        }
+        // Same for the media bar, whose line also shows the volume.
+        repo.scope.launch {
+            repo.state
+                .map { MediaWidgetProvider.subLine(it) to it.isOn }
+                .distinctUntilChanged()
+                .drop(1)
+                .debounce(WIDGET_DEBOUNCE_MS)
+                .collect { if (MediaWidgetProvider.hasWidgets(this@ModernLgApplication)) MediaWidgetProvider.refreshAll(this@ModernLgApplication) }
         }
     }
 

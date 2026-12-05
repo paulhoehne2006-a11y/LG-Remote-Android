@@ -64,3 +64,26 @@ class WidgetAndUpdateTest {
         assertNull(UpdateInfo.parse("""{"versionName": "x"}"""))
     }
 }
+
+class WidgetPrefsTest {
+    private val all = SmartHomeCache.devices(requireNotNull(javaClass.getResource("/hub/smarthome_devices.json")).readText())
+
+    @org.junit.Test
+    fun `favourites pick and order the devices, unknown ids are skipped`() {
+        val ids = all.map { it.id }
+        val picked = com.modernlghub.remote.system.WidgetPrefs.applyFavorites(all, listOf(ids[2], "weg", ids[0]))
+        org.junit.Assert.assertEquals(listOf(ids[2], ids[0]), picked.map { it.id })
+    }
+
+    @org.junit.Test
+    fun `no or only stale favourites show everything`() {
+        org.junit.Assert.assertEquals(all, com.modernlghub.remote.system.WidgetPrefs.applyFavorites(all, emptyList()))
+        org.junit.Assert.assertEquals(all, com.modernlghub.remote.system.WidgetPrefs.applyFavorites(all, listOf("weg")))
+    }
+
+    @org.junit.Test
+    fun `rooms in hub order`() {
+        org.junit.Assert.assertEquals(listOf("Wohnzimmer", "Schlafzimmer", "Büro"), com.modernlghub.remote.system.WidgetPrefs.rooms(all))
+        org.junit.Assert.assertEquals("Weitere", com.modernlghub.remote.system.WidgetPrefs.roomName(all[0].copy(room = "")))
+    }
+}

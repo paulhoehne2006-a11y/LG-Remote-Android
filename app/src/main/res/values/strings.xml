@@ -21,4 +21,17 @@
     <string name="smarthome_widget_description">Lampen und Steckdosen mit einem Tipp schalten</string>
     <string name="smarthome_widget_refresh">Aktualisieren</string>
     <string name="smarthome_widget_empty">Noch keine Geräte. Tippe auf Aktualisieren, während du im WLAN bist.</string>
+    <string name="smarthome_widget_all">Alles an oder aus</string>
+    <string name="device_widget_label">Smart-Home-Gerät</string>
+    <string name="device_widget_description">Eine Lampe oder Steckdose mit einem Tipp schalten</string>
+    <string name="room_widget_label">Smart-Home-Raum</string>
+    <string name="room_widget_description">Alle Geräte eines Raums, mit Knopf für alles an oder aus</string>
+    <string name="media_widget_label">LG OLED Medien</string>
+    <string name="media_widget_description">Lautstärke, Stumm, Wiedergabe und Ein/Aus für den Fernseher</string>
+    <string name="media_vol_down">Leiser</string>
+    <string name="media_vol_up">Lauter</string>
+    <string name="media_mute">Stumm</string>
+    <string name="media_play">Wiedergabe / Pause</string>
+    <string name="media_power">Ein / Aus</string>
+    <string name="widget_config_title">Widget einrichten</string>
 </resources>

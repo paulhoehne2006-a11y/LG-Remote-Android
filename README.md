@@ -34,8 +34,12 @@ einmalige Kopplung am TV, nur Gemini nutzt die Google-Cloud.
 **System-Integration (One UI)**
 - Schnelleinstellungs-Kachel öffnet die Mini-Fernbedienung; 2×2-Widget mit vier frei belegbaren Tasten
   (Aktionen direkt, die Taste „Remote“ öffnet die Mini-Fernbedienung, der Kopf die App)
-- Smart-Home-Widget (2×2, frei skalierbar): alle Lampen und Steckdosen als Kacheln, ein Tipp schaltet;
-  zeigt Lampenfarbe und Helligkeit, zeichnet sofort aus dem Zwischenspeicher und fragt den Hub nur im Heimnetz
+- Weitere Widgets (alle zeichnen sofort aus dem Zwischenspeicher und fragen den Hub nur im Heimnetz):
+  - **Smart Home** (2×2): Lampen und Steckdosen als Kacheln, ein Tipp schaltet; zeigt Lampenfarbe und
+    Helligkeit. Welche Geräte in welcher Reihenfolge: *Einstellungen → Smart-Home-Widget*
+  - **Smart-Home-Raum** (2×2): die Geräte eines Raums plus Knopf „alles an/aus“; Raum beim Platzieren wählen
+  - **Smart-Home-Gerät** (1×1): eine Lampe oder Steckdose; Gerät beim Platzieren wählen
+  - **LG OLED Medien** (4×1): leiser, stumm, lauter, Play/Pause, Ein/Aus und Lautstärkeanzeige
 - Updates in der App: **Einstellungen → App → Nach Updates suchen** (prüft beim Start höchstens alle 6 h
   von selbst); lädt die APK aus dem Release `latest` und übergibt sie an den Android-Installer
 - Optionale *Live-Steuerung*: Steuerung im Sperrbildschirm / in der Now Bar, die Medienlautstärke
