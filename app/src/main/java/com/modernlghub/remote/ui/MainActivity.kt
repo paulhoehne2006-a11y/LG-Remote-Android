@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Obsidian.toArgb()),
         )
         super.onCreate(savedInstanceState)
-        if (repo.prefs.liveNotificationEnabled) TvPresenceService.start(this)
+        if (repo.shouldRunBackgroundService()) TvPresenceService.start(this)
         if (savedInstanceState == null) requestedTab.value = tabFrom(intent)
         setContent { ModernLgTheme { MainContent(repo, requestedTab) } }
     }

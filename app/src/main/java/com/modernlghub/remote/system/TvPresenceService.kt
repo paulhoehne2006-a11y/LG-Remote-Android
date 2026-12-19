@@ -17,24 +17,30 @@ import androidx.core.content.ContextCompat
 import com.modernlghub.remote.ModernLgApplication
 import com.modernlghub.remote.R
 import com.modernlghub.remote.data.Connection
+import com.modernlghub.remote.data.EchoReminderClient
 import com.modernlghub.remote.data.PollPolicy
 import com.modernlghub.remote.data.TvAction
 import com.modernlghub.remote.data.TvRepository
 import com.modernlghub.remote.data.TvState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Optional "Live-Steuerung": a media session for the TV, so One UI shows it on the lock screen /
- * Now Bar with play-pause, display-off and mute, and the media volume slider drives the TV.
+ * Optional "Live-Steuerung" and Echo Show reminder listener.
  *
- * Battery: the TV is only polled while the phone is on Wi-Fi/Ethernet ([TvRepository.lan]),
- * with a long back-off while the TV is off ([PollPolicy.BACKGROUND]).
+ * - When `liveNotificationEnabled` is true: keeps a media session for the TV on the lock screen /
+ *   Now Bar and polls the TV only while on Wi-Fi/Ethernet ([PollPolicy.BACKGROUND]).
+ * - When `remindersEnabled` is true: polls the Echo Show Reminder Hub on Wi-Fi (port 8765, every 5 s)
+ *   and keeps the worldwide `ntfy` SSE stream open while `ntfyTopic` is configured.
  *
  * Start rules (Android 12+): it may only be started while the app is in the foreground. A sticky
  * restart by the system after the process was killed can be refused; then the service stops
@@ -47,13 +53,62 @@ class TvPresenceService : Service() {
     private var session: MediaSession? = null
     private var volumeProvider: VolumeProvider? = null
     private var onWifi = false
+    private var liveActive = false
     private var playing = true
     private var started = false
+    private var triedEchoDiscoveryOnWifi = false
+    private var echoPollJob: Job? = null
+    private var ntfyJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
         repo = TvRepository.get(this)
-        val mediaSession = MediaSession(this, TV_NAME).apply {
+        val wantLive = repo.prefs.liveNotificationEnabled
+        val initialNotification = if (wantLive) {
+            val ms = createMediaSession().also { session = it }
+            liveActive = true
+            buildNotification(repo.state.value, ms)
+        } else {
+            buildRemindersOnlyNotification()
+        }
+
+        started = try {
+            startForeground(
+                NOTIFICATION_ID,
+                initialNotification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+            )
+            true
+        } catch (e: RuntimeException) {
+            // ForegroundServiceStartNotAllowedException (background restart) or a SecurityException
+            // for the service type: give up quietly.
+            false
+        }
+        // startForeground() must come first even when we stop right away: after
+        // startForegroundService(), stopping without it crashes the app.
+        if (!started || !repo.shouldRunBackgroundService()) {
+            if (started) stopForeground(STOP_FOREGROUND_REMOVE)
+            started = false
+            releaseMediaSession()
+            stopSelf()
+            return
+        }
+
+        scope.launch { repo.lanAvailable.collect { setWifi(it) } }
+        scope.launch {
+            repo.state
+                .map { Snapshot(it.connection, it.waking, it.status.isStandby, it.status.screenOff, it.appTitle(), it.status.audio.outputLabel, it.status.audio.volume, it.status.audio.muted) }
+                .distinctUntilChanged()
+                .collect { if (liveActive) publish(repo.state.value) }
+        }
+        scope.launch {
+            repo.reminderConfigVersion.drop(1).collect { reconfigure() }
+        }
+        restartReminderLoops()
+    }
+
+    private fun createMediaSession(): MediaSession =
+        MediaSession(this, TV_NAME).apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = togglePlay()
                 override fun onPause() = togglePlay()
@@ -65,36 +120,42 @@ class TvPresenceService : Service() {
             setSessionActivity(openRemoteIntent())
             isActive = true
         }
-        session = mediaSession
-        started = try {
-            startForeground(
-                NOTIFICATION_ID,
-                buildNotification(repo.state.value, mediaSession),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-            )
-            true
-        } catch (e: RuntimeException) {
-            // ForegroundServiceStartNotAllowedException (background restart) or a SecurityException
-            // for the service type: give up quietly.
-            false
+
+    private fun releaseMediaSession() {
+        session?.run {
+            isActive = false
+            release()
         }
-        // startForeground() must come first even when we stop right away: after
-        // startForegroundService(), stopping without it crashes the app.
-        // Turned off in the settings meanwhile (e.g. sticky restart): don't come back.
-        if (!started || !repo.prefs.liveNotificationEnabled) {
-            if (started) stopForeground(STOP_FOREGROUND_REMOVE)
+        session = null
+        volumeProvider = null
+        liveActive = false
+    }
+
+    private fun reconfigure() {
+        if (!started) return
+        if (!repo.shouldRunBackgroundService()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
             started = false
+            repo.releasePolling(POLL_CLIENT)
+            releaseMediaSession()
             stopSelf()
             return
         }
-
-        scope.launch { repo.lanAvailable.collect { setWifi(it) } }
-        scope.launch {
-            repo.state
-                .map { Snapshot(it.connection, it.waking, it.status.isStandby, it.status.screenOff, it.appTitle(), it.status.audio.outputLabel, it.status.audio.volume, it.status.audio.muted) }
-                .distinctUntilChanged()
-                .collect { publish(repo.state.value) }
+        val wantLive = repo.prefs.liveNotificationEnabled
+        if (wantLive && !liveActive) {
+            liveActive = true
+            session = createMediaSession()
+            if (onWifi) repo.acquirePolling(POLL_CLIENT, PollPolicy.BACKGROUND)
+            publish(repo.state.value)
+        } else if (!wantLive && liveActive) {
+            repo.releasePolling(POLL_CLIENT)
+            releaseMediaSession()
+            runCatching {
+                getSystemService(android.app.NotificationManager::class.java)
+                    .notify(NOTIFICATION_ID, buildRemindersOnlyNotification())
+            }
         }
+        restartReminderLoops()
     }
 
     private data class Snapshot(
@@ -105,8 +166,57 @@ class TvPresenceService : Service() {
     private fun setWifi(available: Boolean) {
         if (available == onWifi) return
         onWifi = available
-        if (available) repo.acquirePolling(POLL_CLIENT, PollPolicy.BACKGROUND) else repo.releasePolling(POLL_CLIENT)
-        publish(repo.state.value)
+        if (!available) triedEchoDiscoveryOnWifi = false
+        if (liveActive) {
+            if (available) repo.acquirePolling(POLL_CLIENT, PollPolicy.BACKGROUND) else repo.releasePolling(POLL_CLIENT)
+            publish(repo.state.value)
+        }
+        restartEchoPolling()
+    }
+
+    private fun restartReminderLoops() {
+        restartEchoPolling()
+        restartNtfyStream()
+    }
+
+    private fun restartEchoPolling() {
+        echoPollJob?.cancel()
+        echoPollJob = null
+        if (!started || !repo.prefs.remindersEnabled || !onWifi) return
+        echoPollJob = scope.launch(Dispatchers.IO) {
+            while (isActive && repo.prefs.remindersEnabled && onWifi) {
+                var base = repo.prefs.echoHubUrl
+                if (base.isBlank() && !triedEchoDiscoveryOnWifi) {
+                    triedEchoDiscoveryOnWifi = true
+                    val discovered = repo.discoverEchoHub()
+                    if (!discovered.isNullOrBlank()) {
+                        repo.prefs.echoHubUrl = discovered
+                        base = discovered
+                    }
+                }
+                if (base.isNotBlank()) {
+                    repo.echoClient.fetchAndAckReminders(base) { reminder ->
+                        repo.handleIncomingReminder(reminder)
+                    }
+                }
+                delay(EchoReminderClient.POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun restartNtfyStream() {
+        ntfyJob?.cancel()
+        ntfyJob = null
+        if (!started || !repo.prefs.remindersEnabled || repo.prefs.ntfyTopic.isBlank()) return
+        ntfyJob = scope.launch(Dispatchers.IO) {
+            repo.echoClient.runNtfyStream(
+                ntfyBaseUrl = { repo.prefs.ntfyBaseUrl },
+                topic = { if (repo.prefs.remindersEnabled) repo.prefs.ntfyTopic else "" },
+                getLastEventId = { repo.prefs.lastNtfyEventId },
+                setLastEventId = { repo.prefs.lastNtfyEventId = it },
+                onReminder = { reminder -> repo.handleIncomingReminder(reminder) },
+            )
+        }
     }
 
     private fun togglePlay() {
@@ -224,6 +334,18 @@ class TvPresenceService : Service() {
         return builder.build()
     }
 
+    private fun buildRemindersOnlyNotification(): Notification =
+        Notification.Builder(this, ModernLgApplication.CHANNEL_ID_PRESENCE)
+            .setSmallIcon(R.drawable.ic_reminder)
+            .setContentTitle(getString(R.string.reminder_service_title))
+            .setContentText(getString(R.string.reminder_service_text))
+            .setContentIntent(openRemoteIntent())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .build()
+
     private fun action(icon: Int, title: String, intentAction: String?, tvActionKey: String?, code: Int): Notification.Action {
         val intent = Intent(this, TvPresenceService::class.java).apply {
             intentAction?.let { action = it }
@@ -242,12 +364,7 @@ class TvPresenceService : Service() {
     override fun onDestroy() {
         scope.cancel()
         if (::repo.isInitialized) repo.releasePolling(POLL_CLIENT)
-        session?.run {
-            isActive = false
-            release()
-        }
-        session = null
-        volumeProvider = null
+        releaseMediaSession()
         super.onDestroy()
     }
 
@@ -267,6 +384,12 @@ class TvPresenceService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, TvPresenceService::class.java))
+        }
+
+        /** Starts or stops the service based on current Live-Steuerung & reminder settings. */
+        fun sync(context: Context, repo: TvRepository) {
+            repo.notifyReminderConfigChanged()
+            if (repo.shouldRunBackgroundService()) start(context) else stop(context)
         }
     }
 }

@@ -7,6 +7,11 @@
     <string name="widget_description">Status und vier frei belegbare Tasten für den LG OLED</string>
     <string name="notification_channel_name">Live-Steuerung</string>
     <string name="notification_channel_desc">Steuerung des LG OLED im Sperrbildschirm und in der Now Bar</string>
+    <string name="reminder_channel_name">Erinnerungen</string>
+    <string name="reminder_channel_desc">Erinnerungen vom Echo Show (LAN und weltweit über ntfy)</string>
+    <string name="reminder_action_done">Erledigt</string>
+    <string name="reminder_service_title">Erinnerungen aktiv</string>
+    <string name="reminder_service_text">Wartet auf Echo-Show-Erinnerungen</string>
 
     <string name="shortcut_overlay_short">Fernbedienung</string>
     <string name="shortcut_overlay_long">Mini-Fernbedienung öffnen</string>

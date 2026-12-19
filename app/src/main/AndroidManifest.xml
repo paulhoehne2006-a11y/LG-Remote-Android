@@ -105,6 +105,11 @@
             android:name=".system.UpdateInstallReceiver"
             android:exported="false" />
 
+        <!-- Marks Echo Show reminder notifications as done. Not exported: only our own PendingIntents reach it. -->
+        <receiver
+            android:name=".system.ReminderActionReceiver"
+            android:exported="false" />
+
         <!-- Smart-home widget: provider exported for the system, taps handled by the private receiver. -->
         <receiver
             android:name=".system.SmartHomeWidgetProvider"

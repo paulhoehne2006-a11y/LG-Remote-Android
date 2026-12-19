@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.modernlghub.remote.system.ReminderNotifier
 import com.modernlghub.remote.system.SmartHomeWidgetProvider
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
@@ -101,7 +102,39 @@ class TvRepository private constructor(private val appContext: Context) {
     val lan = LanMonitor(appContext)
 
     val api = HubApi(baseUrl = { prefs.baseUrl }, token = { prefs.hubToken }, socketFactoryFor = lan::socketFactoryFor)
+    val echoClient = EchoReminderClient(
+        baseUrl = { prefs.echoHubUrl },
+        token = { prefs.echoHubToken },
+        socketFactoryFor = lan::socketFactoryFor,
+    )
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _reminderConfigVersion = MutableStateFlow(0)
+    /** Bumped whenever Echo Show / ntfy settings change so background listeners reconfigure live. */
+    val reminderConfigVersion: StateFlow<Int> = _reminderConfigVersion.asStateFlow()
+
+    fun notifyReminderConfigChanged() {
+        _reminderConfigVersion.update { it + 1 }
+    }
+
+    /** True when the foreground service should stay active (live TV controls or reminders). */
+    fun shouldRunBackgroundService(): Boolean =
+        prefs.liveNotificationEnabled ||
+            (prefs.remindersEnabled && (prefs.ntfyTopic.isNotBlank() || prefs.echoHubUrl.isNotBlank()))
+
+    /** Deduplicates and posts a reminder notification. Safe to call concurrently from LAN + ntfy. */
+    fun handleIncomingReminder(reminder: EchoReminder): Boolean {
+        if (!prefs.remindersEnabled) return false
+        if (!prefs.markReminderSeen(reminder.id)) return false
+        return ReminderNotifier.show(appContext, reminder)
+    }
+
+    /** Scans the local /24 network(s) for an Echo Show Reminder Hub on port 8765. */
+    suspend fun discoverEchoHub(): String? = withContext(Dispatchers.IO) {
+        lan.awaitSettled()
+        val preferred = HubApi.hostOf(prefs.echoHubUrl).takeIf { it.isNotBlank() }
+        echoClient.discoverEchoHub(lan.addresses(), preferred = preferred)
+    }
 
     private val _state = MutableStateFlow(TvState())
     val state: StateFlow<TvState> = _state.asStateFlow()

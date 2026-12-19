@@ -128,14 +128,97 @@ class TvPreferences(context: Context) {
         get() = prefs.getString("smarthome_cache", "") ?: ""
         set(value) = prefs.edit().putString("smarthome_cache", value).apply()
 
+    /** Master toggle for Echo Show reminders (LAN polling and worldwide ntfy push). */
+    var remindersEnabled: Boolean
+        get() = prefs.getBoolean(KEY_REMINDERS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_REMINDERS_ENABLED, value).apply()
+
+    /** Normalized Echo Show Reminder Hub base URL (`scheme://host:8765`), or empty. */
+    var echoHubUrl: String
+        get() = EchoReminderClient.normalizeEchoUrl(prefs.getString(KEY_ECHO_HUB_URL, "") ?: "")
+        set(value) {
+            val normalized = EchoReminderClient.normalizeEchoUrl(value)
+            prefs.edit().putString(KEY_ECHO_HUB_URL, normalized).apply()
+        }
+
+    /** Optional shared token for Echo Show Reminder Hub (`X-Echo-Token`). Stored in [SECRETS_FILE]. */
+    var echoHubToken: String
+        get() = secrets.getString(KEY_ECHO_HUB_TOKEN, "") ?: ""
+        set(value) = secrets.edit().putString(KEY_ECHO_HUB_TOKEN, value.trim()).apply()
+
+    /** Secret topic name for worldwide `ntfy` SSE push. Stored in [SECRETS_FILE]. */
+    var ntfyTopic: String
+        get() = secrets.getString(KEY_NTFY_TOPIC, "") ?: ""
+        set(value) = secrets.edit().putString(KEY_NTFY_TOPIC, value.trim()).apply()
+
+    /** `ntfy` server base URL (defaults to `https://ntfy.sh`). Stored in [SECRETS_FILE]. */
+    var ntfyBaseUrl: String
+        get() = EchoReminderClient.normalizeNtfyBaseUrl(
+            secrets.getString(KEY_NTFY_BASE_URL, EchoReminderClient.DEFAULT_NTFY_BASE_URL)
+                ?: EchoReminderClient.DEFAULT_NTFY_BASE_URL
+        ).ifBlank { EchoReminderClient.DEFAULT_NTFY_BASE_URL }
+        set(value) {
+            val normalized = EchoReminderClient.normalizeNtfyBaseUrl(value)
+            secrets.edit().putString(KEY_NTFY_BASE_URL, normalized).apply()
+        }
+
+    /** Last processed `ntfy` event ID for reconnects (`?since=<id>`). */
+    var lastNtfyEventId: String
+        get() = prefs.getString(KEY_LAST_NTFY_EVENT_ID, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_LAST_NTFY_EVENT_ID, value.trim()).apply()
+
+    /** Bounded CSV of already-notified reminder IDs (max [MAX_SEEN_REMINDERS]). */
+    var seenReminderIds: String
+        get() = prefs.getString(KEY_SEEN_REMINDER_IDS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_SEEN_REMINDER_IDS, value).apply()
+
+    /** Returns true if [id] was not seen before and records it (bounded to [MAX_SEEN_REMINDERS]). */
+    fun markReminderSeen(id: String): Boolean = synchronized(seenLock) {
+        val (updated, isNew) = mergeSeenReminderId(seenReminderIds, id, MAX_SEEN_REMINDERS)
+        if (isNew) seenReminderIds = updated
+        isNew
+    }
+
+    /** Returns true if [id] is already in the bounded seen-reminder set. */
+    fun isReminderSeen(id: String): Boolean = synchronized(seenLock) {
+        val clean = id.trim()
+        clean.isNotEmpty() && parseSeenReminderIds(seenReminderIds).contains(clean)
+    }
+
     companion object {
         const val DEFAULT_IP = ""   // no built-in address: first run asks for it or searches the LAN
         const val PREFS_FILE = "modern_lg_remote_prefs"
         const val SECRETS_FILE = "modern_lg_remote_secrets"
+        const val MAX_SEEN_REMINDERS = 200
+        private val seenLock = Any()
         private const val KEY_HUB_TOKEN = "hub_token"
         private const val KEY_SSAP = "ssap_client_key"
         private const val KEY_MAC = "tv_mac"
         private const val KEY_MAC_FROM_HUB = "tv_mac_from_hub"
+        private const val KEY_REMINDERS_ENABLED = "reminders_enabled"
+        private const val KEY_ECHO_HUB_URL = "echo_hub_url"
+        private const val KEY_ECHO_HUB_TOKEN = "echo_hub_token"
+        private const val KEY_NTFY_TOPIC = "ntfy_topic"
+        private const val KEY_NTFY_BASE_URL = "ntfy_base_url"
+        private const val KEY_LAST_NTFY_EVENT_ID = "last_ntfy_event_id"
+        private const val KEY_SEEN_REMINDER_IDS = "seen_reminder_ids"
+
+        /** Parses a CSV of seen reminder IDs, keeping order (oldest first). */
+        fun parseSeenReminderIds(csv: String): List<String> =
+            csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+        /**
+         * Pure helper for bounded deduplication: returns `(newCsv, isNew)`.
+         * Drops the oldest IDs when the list exceeds [max].
+         */
+        fun mergeSeenReminderId(existingCsv: String, id: String, max: Int = MAX_SEEN_REMINDERS): Pair<String, Boolean> {
+            val clean = id.trim().replace(",", "")
+            if (clean.isEmpty()) return existingCsv to false
+            val current = parseSeenReminderIds(existingCsv)
+            if (clean in current) return existingCsv to false
+            val updated = (current + clean).takeLast(max.coerceAtLeast(1))
+            return updated.joinToString(",") to true
+        }
 
         /** "A8-23-FE-01-02-03", "a823fe010203", … → "a8:23:fe:01:02:03"; null if not a MAC. */
         fun normalizeMac(input: String): String? {

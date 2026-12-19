@@ -66,7 +66,8 @@ class ModernLgApplication : Application(), ImageLoaderFactory {
     }
 
     private fun createNotificationChannels() {
-        val channel = NotificationChannel(
+        val manager = getSystemService(NotificationManager::class.java)
+        val presence = NotificationChannel(
             CHANNEL_ID_PRESENCE,
             getString(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_LOW,
@@ -74,11 +75,22 @@ class ModernLgApplication : Application(), ImageLoaderFactory {
             description = getString(R.string.notification_channel_desc)
             setShowBadge(false)
         }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val reminders = NotificationChannel(
+            CHANNEL_ID_REMINDERS,
+            getString(R.string.reminder_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = getString(R.string.reminder_channel_desc)
+            enableVibration(true)
+            setShowBadge(true)
+        }
+        manager.createNotificationChannel(presence)
+        manager.createNotificationChannel(reminders)
     }
 
     companion object {
         const val CHANNEL_ID_PRESENCE = "channel_tv_presence"
+        const val CHANNEL_ID_REMINDERS = "channel_reminders"
         private const val POLL_CLIENT_UI = "ui"
         private const val WIDGET_DEBOUNCE_MS = 500L
     }

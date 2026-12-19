@@ -69,6 +69,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.modernlghub.remote.data.AppUpdater
+import com.modernlghub.remote.data.EchoReminderClient
 import com.modernlghub.remote.data.SmartDevice
 import com.modernlghub.remote.data.SmartHomeCache
 import com.modernlghub.remote.system.SmartHomeWidgetProvider
@@ -125,6 +126,14 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
     var haptics by remember { mutableStateOf(prefs.hapticFeedbackEnabled) }
     var hwVolume by remember { mutableStateOf(prefs.hardwareVolumeEnabled) }
     var live by remember { mutableStateOf(prefs.liveNotificationEnabled) }
+    var remindersEnabled by remember { mutableStateOf(prefs.remindersEnabled) }
+    var echoUrl by rememberSaveable { mutableStateOf(prefs.echoHubUrl) }
+    var echoToken by rememberSaveable { mutableStateOf(prefs.echoHubToken) }
+    var ntfyTopic by rememberSaveable { mutableStateOf(prefs.ntfyTopic) }
+    var ntfyBaseUrl by rememberSaveable { mutableStateOf(prefs.ntfyBaseUrl) }
+    var echoSearching by remember { mutableStateOf(false) }
+    var echoFeedback by remember { mutableStateOf<Feedback?>(null) }
+    var pendingLivePermission by remember { mutableStateOf(false) }
     var slots by remember { mutableStateOf(prefs.widgetSlots()) }
     val update by AppUpdater.state.collectAsStateWithLifecycle()
     val widgetPrefs = remember { WidgetPrefs(context) }
@@ -132,9 +141,15 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
     var favorites by remember { mutableStateOf(widgetPrefs.favorites) }
     fun notificationsAllowed() = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    var notificationsBlocked by remember { mutableStateOf(live && !notificationsAllowed()) }
+    var notificationsBlocked by remember { mutableStateOf((live || remindersEnabled) && !notificationsAllowed()) }
 
     val dirty = (address.isNotBlank() && address.trim() != prefs.tvIp) || token.trim() != prefs.hubToken
+    val normalizedEchoInput = EchoReminderClient.normalizeEchoUrl(echoUrl)
+    val normalizedNtfyBaseInput = EchoReminderClient.normalizeNtfyBaseUrl(ntfyBaseUrl)
+    val echoDirty = echoUrl.trim() != prefs.echoHubUrl ||
+        echoToken.trim() != prefs.echoHubToken ||
+        ntfyTopic.trim() != prefs.ntfyTopic ||
+        (ntfyBaseUrl.trim().trimEnd('/').ifEmpty { EchoReminderClient.DEFAULT_NTFY_BASE_URL }) != prefs.ntfyBaseUrl
 
     /** Saves address and token; reconnects only if something actually changed. */
     fun applyConnection(newAddress: String, newToken: String) {
@@ -150,20 +165,57 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
         if (changed) repo.resetConnection()
     }
 
+    /** Saves Echo Show & ntfy settings and reconfigures the background listener live. */
+    fun applyEchoSettings(showFeedback: Boolean = false): Boolean {
+        val cleanUrlInput = echoUrl.trim()
+        if (cleanUrlInput.isNotEmpty() && normalizedEchoInput.isEmpty()) {
+            if (showFeedback) echoFeedback = Feedback(false, "Ungültige Echo-Show-Adresse.")
+            return false
+        }
+        val cleanBaseInput = ntfyBaseUrl.trim()
+        if (cleanBaseInput.isNotEmpty() && normalizedNtfyBaseInput.isEmpty()) {
+            if (showFeedback) echoFeedback = Feedback(false, "Ungültige ntfy-Server-URL.")
+            return false
+        }
+        val savedBase = normalizedNtfyBaseInput.ifEmpty { EchoReminderClient.DEFAULT_NTFY_BASE_URL }
+        val topicChanged = ntfyTopic.trim() != prefs.ntfyTopic || savedBase != prefs.ntfyBaseUrl
+        prefs.echoHubUrl = normalizedEchoInput
+        echoUrl = normalizedEchoInput
+        prefs.echoHubToken = echoToken
+        prefs.ntfyTopic = ntfyTopic
+        prefs.ntfyBaseUrl = savedBase
+        ntfyBaseUrl = savedBase
+        if (topicChanged) prefs.lastNtfyEventId = ""
+        TvPresenceService.sync(context, repo)
+        if (showFeedback) echoFeedback = Feedback(true, "Erinnerungs-Einstellungen gespeichert.")
+        return true
+    }
+
     fun setLive(enabled: Boolean) {
         live = enabled
         prefs.liveNotificationEnabled = enabled
-        if (enabled) TvPresenceService.start(context) else TvPresenceService.stop(context)
+        TvPresenceService.sync(context, repo)
+    }
+
+    fun setReminders(enabled: Boolean) {
+        remindersEnabled = enabled
+        prefs.remindersEnabled = enabled
+        TvPresenceService.sync(context, repo)
     }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        setLive(granted)
+        if (pendingLivePermission) {
+            setLive(granted)
+        } else {
+            setReminders(granted)
+        }
         notificationsBlocked = !granted
     }
 
     // Leaving with edited but not applied values used to drop them silently.
     val leave = {
         if (dirty) applyConnection(address, token)
+        if (echoDirty) applyEchoSettings(showFeedback = false)
         onBack()
     }
     BackHandler(onBack = leave)
@@ -203,13 +255,53 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
         live = live,
         onLive = { enabled ->
             if (enabled && !notificationsAllowed()) {
+                pendingLivePermission = true
                 @SuppressLint("InlinedApi")
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
-                notificationsBlocked = false
+                if (enabled) notificationsBlocked = false
                 setLive(enabled)
             }
         },
+        remindersEnabled = remindersEnabled,
+        onRemindersEnabled = { enabled ->
+            if (enabled && !notificationsAllowed()) {
+                pendingLivePermission = false
+                @SuppressLint("InlinedApi")
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                if (enabled) notificationsBlocked = false
+                setReminders(enabled)
+            }
+        },
+        echoUrl = echoUrl,
+        onEchoUrl = { echoUrl = it; echoFeedback = null },
+        echoToken = echoToken,
+        onEchoToken = { echoToken = it; echoFeedback = null },
+        ntfyTopic = ntfyTopic,
+        onNtfyTopic = { ntfyTopic = it; echoFeedback = null },
+        ntfyBaseUrl = ntfyBaseUrl,
+        onNtfyBaseUrl = { ntfyBaseUrl = it; echoFeedback = null },
+        echoDirty = echoDirty,
+        onApplyEcho = { applyEchoSettings(showFeedback = true) },
+        echoSearching = echoSearching,
+        onSearchEcho = {
+            echoSearching = true
+            echoFeedback = null
+            scope.launch {
+                val found = repo.discoverEchoHub()
+                echoSearching = false
+                if (found != null) {
+                    echoUrl = found
+                    prefs.echoHubUrl = found
+                    TvPresenceService.sync(context, repo)
+                    echoFeedback = Feedback(true, "Echo Show gefunden: $found")
+                } else {
+                    echoFeedback = Feedback(false, "Kein Echo Show Hub (Port 8765) im WLAN gefunden.")
+                }
+            }
+        },
+        echoFeedback = echoFeedback,
         notificationsBlocked = notificationsBlocked,
         onOpenNotificationSettings = {
             val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -286,6 +378,21 @@ fun SettingsContent(
     onCheckUpdate: () -> Unit = {},
     onInstallUpdate: (UpdateInfo) -> Unit = {},
     onAllowInstalls: () -> Unit = {},
+    remindersEnabled: Boolean = true,
+    onRemindersEnabled: (Boolean) -> Unit = {},
+    echoUrl: String = "",
+    onEchoUrl: (String) -> Unit = {},
+    echoToken: String = "",
+    onEchoToken: (String) -> Unit = {},
+    ntfyTopic: String = "",
+    onNtfyTopic: (String) -> Unit = {},
+    ntfyBaseUrl: String = EchoReminderClient.DEFAULT_NTFY_BASE_URL,
+    onNtfyBaseUrl: (String) -> Unit = {},
+    echoDirty: Boolean = false,
+    onApplyEcho: () -> Unit = {},
+    echoSearching: Boolean = false,
+    onSearchEcho: () -> Unit = {},
+    echoFeedback: Feedback? = null,
 ) {
     Column(
         modifier
@@ -383,6 +490,42 @@ fun SettingsContent(
                     Spacer(Modifier.height(Spacing.s))
                     SecondaryButton("Benachrichtigungen erlauben", onClick = onOpenNotificationSettings)
                 }
+            }
+
+            Spacer(Modifier.height(Spacing.xl))
+            SectionLabel("Echo Show & Erinnerungen")
+            Group {
+                Toggle(
+                    "Erinnerungen aktiv",
+                    "Empfängt Erinnerungen im WLAN (Port 8765) und weltweit über ntfy. Bei gesetztem Topic oder Server läuft der Hintergrunddienst automatisch.",
+                    remindersEnabled && !notificationsBlocked,
+                    onRemindersEnabled,
+                )
+                Spacer(Modifier.height(Spacing.l))
+                Field("Echo Show IP oder URL (Standard-Port 8765)", echoUrl, KeyboardType.Uri, onChange = onEchoUrl)
+                Spacer(Modifier.height(Spacing.s + 2.dp))
+                Field("Echo-Token (optional)", echoToken, KeyboardType.Password, secret = true, onChange = onEchoToken)
+                Spacer(Modifier.height(Spacing.m))
+                ButtonRow {
+                    PrimaryButton("Übernehmen", enabled = echoDirty, onClick = onApplyEcho)
+                    SecondaryButton(
+                        if (echoSearching) "Suche …" else "Suchen",
+                        icon = if (echoSearching) null else Icons.Rounded.Search,
+                        enabled = !echoSearching,
+                        onClick = onSearchEcho,
+                    )
+                }
+                FeedbackLine(echoFeedback)
+                Divider()
+                Field("ntfy-Topic (für Push weltweit)", ntfyTopic, KeyboardType.Ascii, onChange = onNtfyTopic)
+                Spacer(Modifier.height(Spacing.s + 2.dp))
+                Field("ntfy-Server URL", ntfyBaseUrl, KeyboardType.Uri, onChange = onNtfyBaseUrl)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Standard-Server: https://ntfy.sh. Für Push unterwegs bitte ein langes, geheimes Topic verwenden.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextTertiary,
+                )
             }
 
             Spacer(Modifier.height(Spacing.xl))
