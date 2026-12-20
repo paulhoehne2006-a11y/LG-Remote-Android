@@ -235,7 +235,7 @@ class EchoReminderContractTest {
             assertTrue(client.probeInfo(baseUrl, timeoutMs = 2_000))
 
             val seen = mutableListOf<String>()
-            val fetched = client.fetchAndAckReminders(baseUrl) { seen.add(it.id) }
+            val fetched = client.fetchAndAckReminders(baseUrl) { seen.add(it.id); true }
             assertEquals(listOf(reminderId), seen)
             assertEquals(1, fetched.size)
 
@@ -250,6 +250,11 @@ class EchoReminderContractTest {
             val ackJson = JSONObject(ackReq.body)
             val ids = ackJson.getJSONArray("ids")
             assertEquals(JSONArray(listOf(reminderId)).toString(), ids.toString())
+
+            // Undelivered reminders (onReminder returns false) must NOT be acknowledged.
+            recorded.clear()
+            client.fetchAndAckReminders(baseUrl) { false }
+            assertTrue(recorded.none { it.path == "/api/reminders/ack" })
         } finally {
             server.close()
             acceptThread.join(1_000)

@@ -168,15 +168,15 @@ class EchoReminderClient(
         return obj.bool("ok", false)
     }
 
-    /** Fetches pending reminders, delivers each to [onReminder], and acknowledges them on the hub. */
+    /** Fetches pending reminders, delivers each to [onReminder], and acknowledges only delivered IDs. */
     suspend fun fetchAndAckReminders(
         base: String = baseUrl(),
-        onReminder: (EchoReminder) -> Unit,
+        onReminder: (EchoReminder) -> Boolean,
     ): List<EchoReminder> {
         val reminders = fetchReminders(base) ?: return emptyList()
         if (reminders.isEmpty()) return emptyList()
-        reminders.forEach(onReminder)
-        ackReminders(reminders.map { it.id }, base)
+        val ackIds = reminders.filter { onReminder(it) }.map { it.id }
+        if (ackIds.isNotEmpty()) ackReminders(ackIds, base)
         return reminders
     }
 

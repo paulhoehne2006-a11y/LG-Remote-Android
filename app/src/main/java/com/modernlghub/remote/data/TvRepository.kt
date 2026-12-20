@@ -122,11 +122,17 @@ class TvRepository private constructor(private val appContext: Context) {
         prefs.liveNotificationEnabled ||
             (prefs.remindersEnabled && (prefs.ntfyTopic.isNotBlank() || prefs.echoHubUrl.isNotBlank()))
 
-    /** Deduplicates and posts a reminder notification. Safe to call concurrently from LAN + ntfy. */
+    /**
+     * Deduplicates and posts a reminder notification. Safe to call concurrently from LAN + ntfy.
+     * Returns true if handled/already seen (safe to ACK on Echo Show), false if delivery is blocked
+     * (e.g. reminders disabled or POST_NOTIFICATIONS missing) so it stays queued for retry.
+     */
     fun handleIncomingReminder(reminder: EchoReminder): Boolean {
-        if (!prefs.remindersEnabled) return false
-        if (!prefs.markReminderSeen(reminder.id)) return false
-        return ReminderNotifier.show(appContext, reminder)
+        if (!prefs.remindersEnabled || !ReminderNotifier.canPost(appContext)) return false
+        if (prefs.isReminderSeen(reminder.id)) return true
+        val shown = ReminderNotifier.show(appContext, reminder)
+        if (shown) prefs.markReminderSeen(reminder.id)
+        return shown
     }
 
     /** Scans the local /24 network(s) for an Echo Show Reminder Hub on port 8765. */
