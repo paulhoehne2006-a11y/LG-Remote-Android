@@ -26,7 +26,16 @@ sealed interface EchoReply {
     }
 }
 
-data class EchoTimer(val label: String, val endAt: Long, val isAlarm: Boolean)
+/** [id] is null when the app on the Echo Show is too old to delete it from here. */
+data class EchoTimer(val label: String, val endAt: Long, val isAlarm: Boolean, val id: Int? = null)
+
+/** What the phone can do to the timers and alarms of the Echo Show. */
+sealed interface TimerChange {
+    /** Rings the next time the clock of the Echo Show reads this time. */
+    data class Alarm(val hour: Int, val minute: Int, val label: String = "") : TimerChange
+    data class Countdown(val minutes: Int, val label: String = "") : TimerChange
+    data class Delete(val id: Int) : TimerChange
+}
 
 /** `GET /api/status` of the Echo Show. Every field is optional, so either app can be updated first. */
 data class EchoStatus(
@@ -43,6 +52,7 @@ data class EchoStatus(
     val lampsTotal: Int = 0,
     val music: String = "",
     val timers: List<EchoTimer> = emptyList(),
+    val timersSettable: Boolean = false,
     val seesTv: Boolean = false,
     val lastCrash: String = "",
     val cameraExists: Boolean = false,
@@ -70,6 +80,7 @@ data class EchoStatus(
                 lampsTotal = lamps.intOrNull("total") ?: 0,
                 music = listOf(music.str("title"), music.str("artist")).filter { it.isNotBlank() }.joinToString(" · "),
                 timers = (0 until (timers?.length() ?: 0)).mapNotNull { i -> timers?.optJSONObject(i)?.let(::timer) }.sortedBy { it.endAt },
+                timersSettable = root.bool("timers_settable"),
                 seesTv = root.obj("tv").bool("online"),
                 lastCrash = root.str("last_crash"),
                 cameraExists = camera.bool("exists"),
@@ -77,7 +88,7 @@ data class EchoStatus(
             )
         }
 
-        private fun timer(o: JSONObject) = EchoTimer(o.str("label"), o.doubleOrNull("end_at")?.toLong() ?: 0L, o.bool("alarm"))
+        private fun timer(o: JSONObject) = EchoTimer(o.str("label"), o.doubleOrNull("end_at")?.toLong() ?: 0L, o.bool("alarm"), o.intOrNull("id"))
     }
 }
 

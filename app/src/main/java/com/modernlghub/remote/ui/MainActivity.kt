@@ -190,6 +190,7 @@ private fun MainContent(repo: TvRepository, requestedTab: MutableStateFlow<Int?>
             prefs = repo.prefs,
             loadStatus = repo.echoClient::fetchStatus,
             playCamera = repo.echoClient::streamCamera,
+            sendTimers = repo.echoClient::changeTimers,
             findEcho = repo::discoverEchoHub,
             onAddressFound = repo::notifyReminderConfigChanged,
         )

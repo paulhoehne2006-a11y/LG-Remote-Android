@@ -3,8 +3,12 @@ package com.modernlghub.remote
 import com.modernlghub.remote.data.EchoReminderClient
 import com.modernlghub.remote.data.EchoReply
 import com.modernlghub.remote.data.EchoStatus
+import com.modernlghub.remote.data.EchoTimer
 import com.modernlghub.remote.data.Mjpeg
+import com.modernlghub.remote.data.TimerChange
 import com.modernlghub.remote.ui.screens.duration
+import com.modernlghub.remote.ui.screens.nextAt
+import com.modernlghub.remote.ui.screens.ringsIn
 import com.modernlghub.remote.ui.screens.usage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
@@ -91,6 +95,45 @@ class EchoLiveTest {
         code = "AUS"
         assertEquals(EchoReply.Refused("Die Kamera ist aus"), client.streamCamera { _, _ -> })
         server.close()
+    }
+
+    @Test fun `timers are set and deleted, each answer is the new status`() = runBlocking {
+        val seen = CopyOnWriteArrayList<String>()
+        // The helper reads only headers, so this server also has to take the body
+        val server = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) runCatching { server.accept() }.getOrNull()?.use { s ->
+                val input = s.getInputStream().buffered()
+                val head = Buffer()
+                while (!head.snapshot().utf8().endsWith("\r\n\r\n")) head.writeByte(input.read())
+                val text = head.readUtf8()
+                val length = Regex("Content-Length: (\\d+)").find(text)?.groupValues?.get(1)?.toInt() ?: 0
+                seen += text.lineSequence().first().removeSuffix(" HTTP/1.1") + " " + String(input.readNBytes(length))
+                s.reply("200 OK", """{"camera":{},"timers_settable":true,"timers":[{"id":4,"label":"Tee","end_at":9,"alarm":false}]}""")
+            } ?: break
+        }
+        val client = EchoReminderClient(baseUrl = { "http://127.0.0.1:${server.localPort}" }, pairCode = { "ABCD2345" })
+        val status = (client.changeTimers(TimerChange.Countdown(5, "Tee")) as EchoReply.Ok).status
+        assertTrue(status.timersSettable)
+        assertEquals(EchoTimer("Tee", 9, false, 4), status.timers.single())
+        client.changeTimers(TimerChange.Alarm(7, 30))
+        client.changeTimers(TimerChange.Delete(4))
+        server.close()
+        assertEquals(listOf("POST /api/timers", "POST /api/timers", "DELETE /api/timers?id=4"), seen.map { it.substringBefore(" {").trim() })
+        val timer = org.json.JSONObject(seen[0].substringAfter("timers "))
+        assertEquals(300, timer.getInt("seconds"))
+        assertEquals("Tee", timer.getString("label"))
+        val alarm = org.json.JSONObject(seen[1].substringAfter("timers "))
+        assertEquals(7 to 30, alarm.getInt("hour") to alarm.getInt("minute"))
+    }
+
+    @Test fun `next ring and remaining time`() {
+        val now = nextAt(12, 0, 0)
+        assertEquals(now + 60_000, nextAt(12, 1, now))
+        assertTrue(nextAt(12, 0, now) - now in 23 * 3_600_000L..25 * 3_600_000L) // same minute means tomorrow
+        assertEquals("in 1 Min.", ringsIn(now + 1, now))
+        assertEquals("in 8 Std. 39 Min.", ringsIn(now + 519 * 60_000L, now))
+        assertEquals("jetzt", ringsIn(now - 5_000, now))
     }
 
     @Test fun `camera delivers pictures and hangs up at once when cancelled`() = runBlocking {
