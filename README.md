@@ -42,7 +42,9 @@ einmalige Kopplung am TV, nur Gemini nutzt die Google-Cloud.
   - **Smart-Home-Gerät** (1×1): eine Lampe oder Steckdose; Gerät beim Platzieren wählen
   - **LG OLED Medien** (4×1): leiser, stumm, lauter, Play/Pause, Ein/Aus und Lautstärkeanzeige
 - Updates in der App: **Einstellungen → App → Nach Updates suchen** (prüft beim Start höchstens alle 6 h
-  von selbst); lädt die APK aus dem Release `latest` und übergibt sie an den Android-Installer
+  von selbst); lädt die APK aus dem Release `latest` und übergibt sie an den Android-Installer.
+  Fehlt die Freigabe „Unbekannte Apps installieren“, führt **Erlauben** direkt zum Schalter; bei Samsung
+  muss dafür eventuell die *Automatische Sperre* kurz aus sein
 - Optionale *Live-Steuerung*: Steuerung im Sperrbildschirm / in der Now Bar, die Medienlautstärke
   regelt den TV; fragt den TV nur im Heimnetz (WLAN/Ethernet) ab und seltener, solange er aus ist
 - App-Verknüpfungen und Ziel für *Modi und Routinen*
