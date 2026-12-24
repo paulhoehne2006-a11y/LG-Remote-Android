@@ -120,7 +120,9 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
 
     // Saveable: a half-typed address survives rotation.
     var address by rememberSaveable { mutableStateOf(prefs.tvIp) }
-    var token by rememberSaveable { mutableStateOf(prefs.hubToken) }
+    // Null until something is typed: the app also finds the token and the Echo Show itself, and an old value must not undo that.
+    var typedToken by rememberSaveable { mutableStateOf<String?>(null) }
+    var typedEchoUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var mac by rememberSaveable { mutableStateOf(prefs.tvMac) }
     var connectionFeedback by remember { mutableStateOf<Feedback?>(null) }
     var pairingFeedback by remember { mutableStateOf<Feedback?>(null) }
@@ -129,7 +131,6 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
     var hwVolume by remember { mutableStateOf(prefs.hardwareVolumeEnabled) }
     var live by remember { mutableStateOf(prefs.liveNotificationEnabled) }
     var remindersEnabled by remember { mutableStateOf(prefs.remindersEnabled) }
-    var echoUrl by rememberSaveable { mutableStateOf(prefs.echoHubUrl) }
     var echoToken by rememberSaveable { mutableStateOf(prefs.echoHubToken) }
     var ntfyTopic by rememberSaveable { mutableStateOf(prefs.ntfyTopic) }
     var ntfyBaseUrl by rememberSaveable { mutableStateOf(prefs.ntfyBaseUrl) }
@@ -145,32 +146,32 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     var notificationsBlocked by remember { mutableStateOf((live || remindersEnabled) && !notificationsAllowed()) }
 
-    val dirty = (address.isNotBlank() && address.trim() != prefs.tvIp) || token.trim() != prefs.hubToken
-    val normalizedEchoInput = EchoReminderClient.normalizeEchoUrl(echoUrl)
+    val dirty = (address.isNotBlank() && address.trim() != prefs.tvIp) || typedToken?.let { it.trim() != prefs.hubToken } == true
     val normalizedNtfyBaseInput = EchoReminderClient.normalizeNtfyBaseUrl(ntfyBaseUrl)
-    val echoDirty = echoUrl.trim() != prefs.echoHubUrl ||
+    val echoDirty = typedEchoUrl?.let { it.trim() != prefs.echoHubUrl } == true ||
         echoToken.trim() != prefs.echoHubToken ||
         ntfyTopic.trim() != prefs.ntfyTopic ||
         (ntfyBaseUrl.trim().trimEnd('/').ifEmpty { EchoReminderClient.DEFAULT_NTFY_BASE_URL }) != prefs.ntfyBaseUrl
 
     /** Saves address and token; reconnects only if something actually changed. */
-    fun applyConnection(newAddress: String, newToken: String) {
+    fun applyConnection() {
         var changed = false
-        if (newAddress.isNotBlank() && newAddress.trim() != prefs.tvIp) {
-            prefs.tvIp = newAddress
+        if (address.isNotBlank() && address.trim() != prefs.tvIp) {
+            prefs.tvIp = address
             changed = true
         }
-        if (newToken.trim() != prefs.hubToken) {
-            prefs.hubToken = newToken
+        typedToken?.takeIf { it.trim() != prefs.hubToken }?.let {
+            prefs.hubToken = it
             changed = true
         }
+        typedToken = null
         if (changed) repo.resetConnection()
     }
 
     /** Saves Echo Show & ntfy settings and reconfigures the background listener live. */
     fun applyEchoSettings(showFeedback: Boolean = false): Boolean {
-        val cleanUrlInput = echoUrl.trim()
-        if (cleanUrlInput.isNotEmpty() && normalizedEchoInput.isEmpty()) {
+        val newEchoUrl = typedEchoUrl?.trim()
+        if (!newEchoUrl.isNullOrEmpty() && EchoReminderClient.normalizeEchoUrl(newEchoUrl).isEmpty()) {
             if (showFeedback) echoFeedback = Feedback(false, "Ungültige Echo-Show-Adresse.")
             return false
         }
@@ -181,8 +182,8 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
         }
         val savedBase = normalizedNtfyBaseInput.ifEmpty { EchoReminderClient.DEFAULT_NTFY_BASE_URL }
         val topicChanged = ntfyTopic.trim() != prefs.ntfyTopic || savedBase != prefs.ntfyBaseUrl
-        prefs.echoHubUrl = normalizedEchoInput
-        echoUrl = normalizedEchoInput
+        if (newEchoUrl != null) prefs.echoHubUrl = newEchoUrl
+        typedEchoUrl = null
         prefs.echoHubToken = echoToken
         prefs.ntfyTopic = ntfyTopic
         prefs.ntfyBaseUrl = savedBase
@@ -216,7 +217,7 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
 
     // Leaving with edited but not applied values used to drop them silently.
     val leave = {
-        if (dirty) applyConnection(address, token)
+        if (dirty) applyConnection()
         if (echoDirty) applyEchoSettings(showFeedback = false)
         onBack()
     }
@@ -232,10 +233,10 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
         connectedTo = prefs.baseUrl.removePrefix("http://"),
         address = address,
         onAddress = { address = it; connectionFeedback = null },
-        token = token,
-        onToken = { token = it; connectionFeedback = null },
+        token = typedToken ?: prefs.hubToken,
+        onToken = { typedToken = it; connectionFeedback = null },
         dirty = dirty,
-        onApply = { applyConnection(address, token); connectionFeedback = null },
+        onApply = { applyConnection(); connectionFeedback = null },
         searching = searching,
         onSearch = {
             searching = true
@@ -245,7 +246,7 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
                 searching = false
                 if (found != null) {
                     address = found
-                    applyConnection(found, token)
+                    applyConnection()
                     connectionFeedback = Feedback(true, "Hub gefunden: $found")
                 } else {
                     connectionFeedback = Feedback(false, "Kein Hub im WLAN gefunden. Ist der Fernseher an?")
@@ -281,8 +282,8 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
                 setReminders(enabled)
             }
         },
-        echoUrl = echoUrl,
-        onEchoUrl = { echoUrl = it; echoFeedback = null },
+        echoUrl = typedEchoUrl ?: prefs.echoHubUrl,
+        onEchoUrl = { typedEchoUrl = it; echoFeedback = null },
         echoToken = echoToken,
         onEchoToken = { echoToken = it; echoFeedback = null },
         ntfyTopic = ntfyTopic,
@@ -299,7 +300,7 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
                 val found = repo.discoverEchoHub()
                 echoSearching = false
                 if (found != null) {
-                    echoUrl = found
+                    typedEchoUrl = null
                     prefs.echoHubUrl = found
                     TvPresenceService.sync(context, repo)
                     echoFeedback = Feedback(true, "Echo Show gefunden: $found")
@@ -449,6 +450,12 @@ fun SettingsContent(
                 Field("Hub-Adresse (IP oder IP:Port)", address, KeyboardType.Uri, onChange = onAddress)
                 Spacer(Modifier.height(Spacing.s + 2.dp))
                 Field("Token (nur falls auf dem Hub gesetzt)", token, KeyboardType.Password, secret = true, onChange = onToken)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Kennt der Echo Show den Token, holt ihn die App von dort, sobald unter „Zuhause“ der Code eingegeben ist.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextTertiary,
+                )
                 Spacer(Modifier.height(Spacing.m))
                 ButtonRow {
                     PrimaryButton("Übernehmen", enabled = dirty, onClick = onApply)
@@ -509,7 +516,8 @@ fun SettingsContent(
             Group {
                 Toggle(
                     "Erinnerungen aktiv",
-                    "Empfängt Erinnerungen im WLAN (Port 8765) und weltweit über ntfy. Bei gesetztem Topic oder Server läuft der Hintergrunddienst automatisch.",
+                    "Empfängt Erinnerungen im WLAN (Port 8765, dafür unter „Zuhause“ den Code eingeben) und weltweit über ntfy. " +
+                        "Bei gesetztem Topic oder Server läuft der Hintergrunddienst automatisch.",
                     remindersEnabled && !notificationsBlocked,
                     onRemindersEnabled,
                 )

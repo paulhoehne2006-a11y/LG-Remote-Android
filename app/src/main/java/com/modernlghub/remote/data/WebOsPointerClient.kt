@@ -7,6 +7,7 @@ import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -40,7 +41,8 @@ class WebOsPointerClient(context: Context) {
     enum class State { IDLE, CONNECTING, PAIRING, READY, FAILED }
 
     private val appContext = context.applicationContext
-    private val prefs = TvPreferences(appContext)
+    private val repo = TvRepository.get(appContext)
+    private val prefs = repo.prefs
     private val main = Handler(Looper.getMainLooper())
 
     private val _state = MutableStateFlow(State.IDLE)
@@ -95,9 +97,19 @@ class WebOsPointerClient(context: Context) {
             return
         }
         val socket = client.newWebSocket(request, object : WebSocketListener() {
+            @Volatile private var saidKey = false
+
+            private fun register(webSocket: WebSocket, withKey: Boolean) {
+                repo.scope.launch {
+                    val message = registerMessage(withKey)
+                    saidKey = message.getJSONObject("payload").has("client-key")
+                    webSocket.send(message.toString())
+                }
+            }
+
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!isCurrent(id)) return webSocket.cancel()
-                webSocket.send(registerMessage(withKey).toString())
+                register(webSocket, withKey)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -120,11 +132,10 @@ class WebOsPointerClient(context: Context) {
                         )
                     }
                     "error" -> {
-                        val usedKey = withKey && prefs.ssapClientKey.isNotBlank()
-                        if (msg.str("id") == "register_0" && usedKey) {
+                        if (msg.str("id") == "register_0" && saidKey) {
                             // A stale client key (e.g. TV reset): forget it and pair again once.
                             prefs.ssapClientKey = ""
-                            webSocket.send(registerMessage(withKey = false).toString())
+                            register(webSocket, withKey = false)
                         } else {
                             setState(id, State.FAILED)
                         }
@@ -186,12 +197,13 @@ class WebOsPointerClient(context: Context) {
         }
     }
 
-    private fun registerMessage(withKey: Boolean): JSONObject {
+    /** The key is not for a stranger with the address of the TV. Certificates cannot tell them apart ([buildLocalTvClient]). */
+    internal suspend fun registerMessage(withKey: Boolean): JSONObject {
         val payload = runCatching {
             JSONObject(appContext.assets.open("webos_pairing.json").bufferedReader().use { it.readText() })
         }.getOrDefault(JSONObject().put("pairingType", "PROMPT"))
         val key = prefs.ssapClientKey
-        if (withKey && key.isNotBlank()) payload.put("client-key", key) else payload.remove("client-key")
+        if (withKey && key.isNotBlank() && repo.hubIsFamiliar()) payload.put("client-key", key) else payload.remove("client-key")
         return JSONObject().put("type", "register").put("id", "register_0").put("payload", payload)
     }
 

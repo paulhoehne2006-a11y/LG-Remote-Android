@@ -5,6 +5,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,20 +35,30 @@ sealed interface HubResult {
 /**
  * Thin HTTP layer for the Modern-LG-Hub backend (`gemini-tv-controller/server.py`, port 8080).
  * Every call has its own deadline: remote keys must fail fast, Gemini may take a while.
- * If a hub token is configured (server env GEMINI_TOKEN), it is sent as `X-Hub-Token`.
+ * If a hub token is configured (server env GEMINI_TOKEN), it is sent as `X-Hub-Token`, but only to a hub that has shown
+ * that it knows it ([Proof], from server 2.6.0 and with at least 20 characters). [findToken] may look for one when the
+ * hub refuses; true means that it is worth another try.
  *
  * Calls are cancellable: cancelling the calling coroutine cancels the HTTP call (and its socket)
- * instead of letting it run into its timeout in the background. No call is retried, so a key
- * press is never sent twice.
+ * instead of letting it run into its timeout in the background. No call is retried unless the hub
+ * has refused it, so a key press is never sent twice.
  *
  * [socketFactoryFor] may return a factory that binds sockets to a specific network for a given
  * host (used to reach the LAN while a full-tunnel VPN is active); null = default routing.
+ * [network] changes with the network of the phone.
  */
 class HubApi(
     private val baseUrl: () -> String,
     private val token: () -> String = { "" },
     private val socketFactoryFor: (host: String) -> SocketFactory? = { null },
+    network: () -> Any? = { null },
+    private val findToken: suspend () -> Boolean = { false },
 ) {
+    private val proof = Proof("lg-hub", HubPaths.INFO, network)
+
+    /** False if the hub should know the token but could not show it. It may be a stranger with the address of the TV. */
+    val hubIsFamiliar: Boolean
+        get() = token().isBlank() || baseUrl().toHttpUrlOrNull()?.let { proof.wasGiven(it, token()) } == true
 
     /**
      * Shared with Coil, so app icons also carry the token.
@@ -64,9 +75,10 @@ class HubApi(
         .retryOnConnectionFailure(false)
         .addInterceptor { chain ->
             val t = token()
-            val builder = chain.request().newBuilder().header("Connection", "close")
-            if (t.isNotBlank()) builder.header(TOKEN_HEADER, t)
-            chain.proceed(builder.build())
+            val request = chain.request().newBuilder().header("Connection", "close")
+            val isInfo = chain.request().url.encodedPath == HubPaths.INFO
+            if (t.isNotBlank() && !isInfo && proof.isGiven(chain, t)) request.secret(TOKEN_HEADER, t)
+            chain.proceed(request.build())
         }
         .build()
 
@@ -111,11 +123,19 @@ class HubApi(
     private suspend fun execute(url: String, timeoutMs: Long, method: Request.Builder.() -> Request.Builder): HubResult {
         // A malformed address from the settings (e.g. with a space) must not throw out of here.
         val request = runCatching { Request.Builder().url(url).method().build() }.getOrElse { return HubResult.Unreachable }
+        val result = send(request, timeoutMs)
+        // The hub did nothing yet, so asking again cannot send a key twice
+        val wantsToken = result is HubResult.Rejected && result.code == 401 && request.url.encodedPath != HubPaths.INFO
+        return if (wantsToken && findToken()) send(request, timeoutMs) else result
+    }
+
+    private suspend fun send(request: Request, timeoutMs: Long): HubResult {
         val host = request.url.host
         val bound = boundClientFor(host)
         val first = run(bound ?: apiClient, request, timeoutMs)
         if (bound != null && first is Attempt.ConnectFailed) {
             unboundHosts.add(host)
+            proof.forget() // somebody else may answer there
             return run(apiClient, request, timeoutMs).result
         }
         return first.result

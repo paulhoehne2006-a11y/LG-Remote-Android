@@ -163,7 +163,8 @@ internal fun RemoteStatePanel(
         )
         state.connection == Connection.UNAUTHORIZED -> StatePanel(
             title = "Token erforderlich",
-            body = "Der Hub unter ${setup.hubAddress} ist mit einem Token geschützt. Trag denselben Token in den Einstellungen ein.",
+            body = "Der Hub unter ${setup.hubAddress} ist mit einem Token geschützt. Gib unter „Zuhause“ den Code des Echo Show ein, " +
+                "dann holt die App den Token von dort. Oder trag ihn in den Einstellungen ein.",
             icon = Icons.Rounded.Lock,
             tint = StatusWarn,
             primary = settings,
