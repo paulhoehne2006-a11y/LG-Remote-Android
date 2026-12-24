@@ -43,6 +43,7 @@ object Fixtures {
             currentAppId = app,
             audio = AudioStatus(output, volume, muted),
             hasGeminiKey = true,
+            cpuPercent = 37,
         ),
         apps = if (connection == Connection.ONLINE) apps else emptyList(),
         waking = waking,

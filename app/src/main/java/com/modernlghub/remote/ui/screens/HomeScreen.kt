@@ -385,6 +385,7 @@ private fun EchoCard(s: EchoStatus) = StatCard(if (s.voiceOk) StatusOn else Stat
     if (s.music.isNotEmpty()) Stat("Musik", s.music)
     if (s.lampsTotal > 0) Stat("Lampen", if (s.lampsOn == 0) "Alle aus" else "${s.lampsOn} von ${s.lampsTotal} an")
     s.wifiDbm?.let { Stat("WLAN", "${wifiWord(it)} ($it dBm)") }
+    processor(s.cpuPercent, s.tempC)?.let { Stat("Prozessor", it) }
     usage(s.memoryFreeMb, s.memoryTotalMb)?.let { Stat("Arbeitsspeicher", it) }
     usage(s.storageFreeMb, s.storageTotalMb)?.let { Stat("Speicher", it) }
     s.uptimeSec?.let { Stat("Läuft seit", duration(it)) }
@@ -400,9 +401,14 @@ private fun TvCard(tv: TvState) {
         if (tv.isOn) {
             Stat("Lautstärke", if (tv.status.audio.muted) "Stumm" else "${tv.status.audio.volume} %")
             Stat("Ton über", tv.status.audio.outputLabel)
+            processor(tv.status.cpuPercent, null)?.let { Stat("Prozessor", it) }
         }
     }
 }
+
+/** Load and temperature, as far as the device tells them. */
+internal fun processor(cpuPercent: Int?, tempC: Int?): String? =
+    listOfNotNull(cpuPercent?.let { "$it %" }, tempC?.let { "$it °C" }).joinToString(" · ").ifEmpty { null }
 
 @Composable
 private fun StatCard(color: Color, headline: String, rows: @Composable () -> Unit) {

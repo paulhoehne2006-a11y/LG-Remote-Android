@@ -51,6 +51,8 @@ data class TvStatus(
     val audio: AudioStatus = AudioStatus(),
     val primaryMac: String = "",
     val hasGeminiKey: Boolean = false,
+    /** Null when the hub is too old to tell, or has nothing to compare with yet. */
+    val cpuPercent: Int? = null,
 ) {
     /** Hub answered, but the panel itself is in (active) standby. */
     val isStandby: Boolean
@@ -81,6 +83,7 @@ data class TvStatus(
                 ),
                 primaryMac = net.str("primary_mac").trim(),
                 hasGeminiKey = root.bool("has_key"),
+                cpuPercent = root.obj("system").intOrNull("cpu_percent"),
             )
         }
     }
