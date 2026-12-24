@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.modernlghub.remote.data.EchoReply
 import com.modernlghub.remote.data.EchoStatus
+import com.modernlghub.remote.data.TimerChange
 import com.modernlghub.remote.data.TvPreferences
 import com.modernlghub.remote.data.TvState
 import com.modernlghub.remote.ui.components.Badge
@@ -89,8 +90,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 private const val STATUS_INTERVAL_MS = 5_000L
@@ -112,6 +111,10 @@ data class HomeUi(
     /** True after a typed code was turned down. */
     val codeRejected: Boolean = false,
     val camera: CameraView = CameraView.Off,
+    /** A timer or alarm is on its way to the Echo Show. */
+    val timersBusy: Boolean = false,
+    /** Why the last change to the timers did not work. */
+    val timersProblem: String? = null,
 )
 
 /** State of the "Zuhause" tab. The camera only plays while the tab is visible. */
@@ -121,16 +124,20 @@ class HomeController(
     private val prefs: TvPreferences,
     private val loadStatus: suspend () -> EchoReply,
     private val playCamera: suspend ((ByteArray, Int) -> Unit) -> EchoReply?,
+    private val sendTimers: suspend (TimerChange) -> EchoReply,
     private val findEcho: suspend () -> String?,
     private val onAddressFound: () -> Unit,
 ) {
     var ui by mutableStateOf(HomeUi(hasAddress = prefs.echoHubUrl.isNotBlank()))
         private set
     private var cameraJob: Job? = null
+    private var timerChanges = 0
 
     suspend fun refresh() {
         val hasAddress = prefs.echoHubUrl.isNotBlank()
+        val changesBefore = timerChanges
         var reply = if (hasAddress) loadStatus() else null
+        if (timerChanges != changesBefore) return // this status is older than the timer that was just set
         // One lost status answer must not hide a picture that is still playing
         val playing = ui.camera is CameraView.Live || ui.camera is CameraView.Starting
         if (reply == EchoReply.Offline && playing) reply = ui.reply
@@ -183,6 +190,22 @@ class HomeController(
         ui = ui.copy(camera = CameraView.Off)
     }
 
+    fun changeTimers(change: TimerChange) {
+        if (ui.timersBusy) return
+        timerChanges++
+        ui = ui.copy(timersBusy = true, timersProblem = null)
+        scope.launch {
+            val reply = sendTimers(change)
+            timerChanges++
+            ui = when (reply) {
+                is EchoReply.Ok, EchoReply.NeedsCode -> ui.copy(timersBusy = false, reply = reply)
+                EchoReply.TooOld -> ui.copy(timersBusy = false, timersProblem = TIMERS_TOO_OLD)
+                EchoReply.Offline -> ui.copy(timersBusy = false, timersProblem = "Keine Antwort vom Echo Show. Schau in der Liste nach, ob es geklappt hat.")
+                is EchoReply.Refused -> ui.copy(timersBusy = false, timersProblem = reply.reason)
+            }
+        }
+    }
+
     fun turnCamera() {
         prefs.cameraTurn += 90
     }
@@ -227,6 +250,7 @@ fun HomeScreen(home: HomeController, tv: TvState, modifier: Modifier = Modifier)
         ui = home.ui, tv = tv, modifier = modifier,
         onRetry = home::retry, onSearch = home::search, onCode = home::enterCode,
         onStartCamera = home::startCamera, onStopCamera = home::stopCamera, onTurnCamera = home::turnCamera,
+        onTimers = home::changeTimers,
     )
 }
 
@@ -241,6 +265,7 @@ fun HomeContent(
     onStartCamera: () -> Unit = {},
     onStopCamera: () -> Unit = {},
     onTurnCamera: () -> Unit = {},
+    onTimers: (TimerChange) -> Unit = {},
 ) {
     Box(modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -256,6 +281,7 @@ fun HomeContent(
             when (val reply = ui.reply) {
                 is EchoReply.Ok -> {
                     CameraCard(ui.camera, reply.status, onStartCamera, onStopCamera, onTurnCamera)
+                    TimersCard(reply.status, ui.timersBusy, ui.timersProblem, onTimers)
                     EchoCard(reply.status)
                 }
                 EchoReply.NeedsCode -> CodeCard(ui.codeRejected, onCode)
@@ -357,8 +383,6 @@ private fun CameraCard(camera: CameraView, status: EchoStatus, onStart: () -> Un
 @Composable
 private fun EchoCard(s: EchoStatus) = StatCard(if (s.voiceOk) StatusOn else StatusWarn, s.voice.ifBlank { "Verbunden" }) {
     if (s.music.isNotEmpty()) Stat("Musik", s.music)
-    val clock = SimpleDateFormat("HH:mm", Locale.GERMAN)
-    s.timers.take(3).forEach { Stat(if (it.isAlarm) "Wecker" else "Timer", clock.format(Date(it.endAt)) + nameOf(it.label)) }
     if (s.lampsTotal > 0) Stat("Lampen", if (s.lampsOn == 0) "Alle aus" else "${s.lampsOn} von ${s.lampsTotal} an")
     s.wifiDbm?.let { Stat("WLAN", "${wifiWord(it)} ($it dBm)") }
     usage(s.memoryFreeMb, s.memoryTotalMb)?.let { Stat("Arbeitsspeicher", it) }
@@ -399,8 +423,6 @@ private fun Stat(name: String, value: String) {
         Text(value, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, textAlign = TextAlign.End, maxLines = 3, modifier = Modifier.weight(1f))
     }
 }
-
-private fun nameOf(label: String) = if (label.isBlank() || label == "Wecker" || label == "Timer") "" else " · $label"
 
 internal fun wifiWord(dbm: Int) = when {
     dbm >= -60 -> "Sehr gut"

@@ -23,6 +23,10 @@ import com.modernlghub.remote.data.WebOsPointerClient
 import com.modernlghub.remote.system.OverlayActions
 import com.modernlghub.remote.system.QuickRemoteOverlay
 import com.modernlghub.remote.ui.components.CursorPadSurface
+import com.modernlghub.remote.ui.components.RemoteSheet
+import com.modernlghub.remote.ui.screens.AlarmForm
+import com.modernlghub.remote.ui.screens.CountdownForm
+import com.modernlghub.remote.ui.screens.nextAt
 import com.modernlghub.remote.ui.screens.AppsScreen
 import com.modernlghub.remote.ui.screens.AssistantScreen
 import com.modernlghub.remote.ui.screens.ChatMessage
@@ -158,7 +162,11 @@ class ScreenshotTest {
         version = "4.0", uptimeSec = 93_784, voice = "Sprache bereit", wifiDbm = -58,
         memoryFreeMb = 312, memoryTotalMb = 960, storageFreeMb = 2100, storageTotalMb = 5200,
         lampsOn = 2, lampsTotal = 7, music = "Midnight City · M83", seesTv = true,
-        timers = listOf(EchoTimer("Wecker", 1_766_640_600_000, true)), cameraExists = true, cameraAllowed = true,
+        timers = listOf(
+            EchoTimer("Pizza", System.currentTimeMillis() + 12 * 60_000, false, 1),
+            EchoTimer("Wecker", nextAt(7, 0, System.currentTimeMillis()), true, 2),
+        ),
+        timersSettable = true, cameraExists = true, cameraAllowed = true,
     )
 
     @Test fun home() = shoot("home") {
@@ -171,6 +179,15 @@ class ScreenshotTest {
         }
         Frame { m -> HomeContent(HomeUi(true, EchoReply.Ok(echo), camera = CameraView.Live(picture)), Fixtures.tv(), m) }
     }
+
+    @Test fun homeTimerProblem() = shoot("home_timer_problem") {
+        val old = echo.copy(timers = emptyList(), timersSettable = false)
+        Frame { m -> HomeContent(HomeUi(true, EchoReply.Ok(old), timersProblem = "Keine Antwort vom Echo Show."), Fixtures.tv(), m) }
+    }
+
+    @Test fun homeAlarm() = shootScreen("home_alarm") { Frame { RemoteSheet({}) { AlarmForm {} } } }
+
+    @Test fun homeTimer() = shootScreen("home_timer") { Frame { RemoteSheet({}) { CountdownForm {} } } }
 
     @Test fun homeCode() = shoot("home_code") {
         Frame { m -> HomeContent(HomeUi(true, EchoReply.NeedsCode, codeRejected = true), Fixtures.tv(connection = Connection.OFFLINE), m) }

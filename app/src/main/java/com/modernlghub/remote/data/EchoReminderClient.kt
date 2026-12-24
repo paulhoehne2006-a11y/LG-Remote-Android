@@ -49,6 +49,7 @@ data class EchoReminder(
  *    - Ack: `POST /api/reminders/ack` with `{"ids": [...]}`
  *    - Status and live camera: `GET /api/status`, `GET /api/camera/live` (MJPEG), both need the
  *      code shown on the Echo Show (`X-Echo-Code`) or the token
+ *    - Timers and alarms: `POST /api/timers`, `DELETE /api/timers?id=`, same code; both answer with the new status
  *    - Optional auth header: `X-Echo-Token`
  *    - Always sends `Connection: close`.
  * 2. Worldwide `ntfy` SSE stream (`GET <ntfyBaseUrl>/<ntfyTopic>/sse[?since=<lastEventId>]`).
@@ -150,9 +151,25 @@ class EchoReminderClient(
     }
 
     /** How the Echo Show is doing. */
-    suspend fun fetchStatus(): EchoReply {
+    suspend fun fetchStatus(): EchoReply = askForStatus(PATH_STATUS)
+
+    /** Sets or deletes a timer or alarm. Answers with the status after it. */
+    suspend fun changeTimers(change: TimerChange): EchoReply {
+        fun set(body: JSONObject, label: String) = body.put("label", label).toString().toRequestBody(jsonMedia)
+        return when (change) {
+            is TimerChange.Alarm -> askForStatus(PATH_TIMERS) {
+                post(set(JSONObject().put("hour", change.hour).put("minute", change.minute), change.label))
+            }
+            is TimerChange.Countdown -> askForStatus(PATH_TIMERS) {
+                post(set(JSONObject().put("seconds", change.minutes * 60), change.label))
+            }
+            is TimerChange.Delete -> askForStatus("$PATH_TIMERS?id=${change.id}") { delete() }
+        }
+    }
+
+    private suspend fun askForStatus(path: String, method: Request.Builder.() -> Request.Builder = { get() }): EchoReply {
         var status: EchoStatus? = null
-        val refused = openEcho(PATH_STATUS, readTimeoutMs = 5_000) { response ->
+        val refused = openEcho(path, readTimeoutMs = 5_000, method) { response ->
             status = EchoStatus.parse(response.body?.string().orEmpty())
         }
         return refused ?: status?.let(EchoReply::Ok) ?: EchoReply.Offline
@@ -170,18 +187,25 @@ class EchoReminderClient(
         }
 
     /**
-     * GET on the Echo Show with time limits that also fit a VPN over mobile data. [read] consumes a
+     * Request to the Echo Show (GET unless [method] says otherwise) with time limits that also fit a VPN over mobile data. [read] consumes a
      * successful answer; the call is aborted at once when the coroutine is cancelled.
      * Returns null after a successful answer, else why there was none.
      */
-    private suspend fun openEcho(path: String, readTimeoutMs: Long, read: (Response) -> Unit): EchoReply? {
-        val request = runCatching { Request.Builder().url(normalizeEchoUrl(baseUrl()) + path).build() }.getOrNull()
+    private suspend fun openEcho(
+        path: String,
+        readTimeoutMs: Long,
+        method: Request.Builder.() -> Request.Builder = { get() },
+        read: (Response) -> Unit,
+    ): EchoReply? {
+        val request = runCatching { Request.Builder().url(normalizeEchoUrl(baseUrl()) + path).method().build() }.getOrNull()
             ?: return EchoReply.Offline
         val host = request.url.host
         val bound = boundClientFor(host)
         val first = openWith(bound ?: lanClient, request, readTimeoutMs, read)
         if (bound == null || first !== CONNECT_FAILED) return first.orOffline()
         unboundHosts.add(host)
+        // The connection may also have broken after the request arrived, and a second try would set the timer twice
+        if (request.method != "GET") return EchoReply.Offline
         return openWith(lanClient, request, readTimeoutMs, read).orOffline()
     }
 
@@ -373,6 +397,7 @@ class EchoReminderClient(
         const val CODE_HEADER = "X-Echo-Code"
         const val PATH_STATUS = "/api/status"
         const val PATH_CAMERA = "/api/camera/live"
+        const val PATH_TIMERS = "/api/timers"
         /** Internal marker: worth another try over the default route. Never leaves this class. */
         private val CONNECT_FAILED = EchoReply.Refused("")
         const val PATH_INFO = "/api/info"
