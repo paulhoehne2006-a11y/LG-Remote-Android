@@ -327,7 +327,7 @@ private fun CodeCard(rejected: Boolean, onCode: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().card().padding(Spacing.l), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
         Text("Code eingeben", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
         Text(
-            "Er steht auf dem Echo Show unter System → Handy-App. Du brauchst ihn nur einmal.",
+            "Er steht auf dem Echo Show unter System → Handy-App. Du brauchst ihn nur einmal. Gib ihn nur zu Hause oder über dein VPN ein.",
             style = MaterialTheme.typography.bodyMedium, color = TextSecondary,
         )
         OutlinedTextField(

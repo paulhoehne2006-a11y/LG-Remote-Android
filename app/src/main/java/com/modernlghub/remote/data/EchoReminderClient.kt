@@ -20,9 +20,11 @@ import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -50,7 +52,10 @@ data class EchoReminder(
  *    - Status and live camera: `GET /api/status`, `GET /api/camera/live` (MJPEG), both need the
  *      code shown on the Echo Show (`X-Echo-Code`) or the token
  *    - Timers and alarms: `POST /api/timers`, `DELETE /api/timers?id=`, same code; both answer with the new status
+ *    - Password of the TV: `GET /api/tv`, same code
  *    - Optional auth header: `X-Echo-Token`
+ *    - With the first answer to the code the Echo Show also tells its key (`X-Echo-Key`, kept by [onKey]). From then on
+ *      code and token go only to a device that proves that it knows this key ([Proof]), and nobody else is listened to.
  *    - Always sends `Connection: close`.
  * 2. Worldwide `ntfy` SSE stream (`GET <ntfyBaseUrl>/<ntfyTopic>/sse[?since=<lastEventId>]`).
  *
@@ -60,25 +65,37 @@ class EchoReminderClient(
     private val baseUrl: () -> String,
     private val token: () -> String = { "" },
     private val pairCode: () -> String = { "" },
+    private val key: () -> String = { "" },
+    private val onKey: (String) -> Unit = {},
     private val socketFactoryFor: (host: String) -> SocketFactory? = { null },
+    network: () -> Any? = { null },
 ) {
+    private val proof = Proof("echo-show", PATH_INFO, network)
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    /** Dedicated LAN HTTP client: sends Connection: close and optional X-Echo-Token. */
+    /** Dedicated LAN HTTP client: sends Connection: close and, but not to a stranger, code and optional X-Echo-Token. */
     private val lanClient: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(2, 15, TimeUnit.SECONDS))
         .connectTimeout(1500, TimeUnit.MILLISECONDS)
         .readTimeout(5000, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(false)
         .addInterceptor { chain ->
-            val t = token().trim()
-            val builder = chain.request().newBuilder().header("Connection", "close")
-            if (t.isNotEmpty()) builder.header(TOKEN_HEADER, t)
-            val code = pairCode().trim()
-            if (code.isNotEmpty()) builder.header(CODE_HEADER, code)
-            chain.proceed(builder.build())
+            val request = chain.request().newBuilder().header("Connection", "close")
+            if (chain.request().url.encodedPath == PATH_INFO) return@addInterceptor chain.proceed(request.build())
+            val known = key()
+            if (known.isNotEmpty() && !proof.isGiven(chain, known)) return@addInterceptor strangerRefusal(chain.request())
+            request.secret(TOKEN_HEADER, token().trim()).secret(CODE_HEADER, pairCode().trim())
+            val response = chain.proceed(request.build())
+            if (known.isEmpty() && hasSecret()) response.header(KEY_HEADER)?.takeIf(KEY::matches)?.let(onKey)
+            response
         }
         .build()
+
+    private fun hasSecret() = token().isNotBlank() || pairCode().isNotBlank()
+
+    /** Same as if the code was wrong. That is the other reason: a new code on the Echo Show comes with a new key. */
+    private fun strangerRefusal(request: Request): Response =
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(401).message("").body("".toResponseBody()).build()
 
     /** Dedicated SSE client with infinite read timeout and standard system TLS trust anchors. */
     private val sseClient: OkHttpClient = OkHttpClient.Builder()
@@ -112,6 +129,7 @@ class EchoReminderClient(
         val first = runCall(bound ?: lanClient, request, timeoutMs)
         if (bound != null && first is LanAttempt.ConnectFailed) {
             unboundHosts.add(host)
+            proof.forget() // somebody else may answer there
             return (runCall(lanClient, request, timeoutMs) as? LanAttempt.Done)?.response
         }
         return (first as? LanAttempt.Done)?.response
@@ -175,6 +193,14 @@ class EchoReminderClient(
         return refused ?: status?.let(EchoReply::Ok) ?: EchoReply.Offline
     }
 
+    /** The password of the TV, so nobody has to type it here. Null if there is none or the Echo Show does not tell. */
+    suspend fun fetchTvPassword(): String? {
+        if (!hasSecret()) return null
+        var password: String? = null
+        openEcho(PATH_TV, readTimeoutMs = 5_000) { password = parseObjectOrNull(it.body?.string().orEmpty())?.str("password") }
+        return password?.takeIf { it.isNotBlank() }
+    }
+
     /**
      * Plays the live camera until the coroutine is cancelled or the Echo Show ends it. [onFrame] gets
      * each JPEG and its clockwise rotation on a network thread. Returns why it ended.
@@ -204,6 +230,7 @@ class EchoReminderClient(
         val first = openWith(bound ?: lanClient, request, readTimeoutMs, read)
         if (bound == null || first !== CONNECT_FAILED) return first.orOffline()
         unboundHosts.add(host)
+        proof.forget()
         // The connection may also have broken after the request arrived, and a second try would set the timer twice
         if (request.method != "GET") return EchoReply.Offline
         return openWith(lanClient, request, readTimeoutMs, read).orOffline()
@@ -398,6 +425,9 @@ class EchoReminderClient(
         const val PATH_STATUS = "/api/status"
         const val PATH_CAMERA = "/api/camera/live"
         const val PATH_TIMERS = "/api/timers"
+        const val PATH_TV = "/api/tv"
+        const val KEY_HEADER = "X-Echo-Key"
+        private val KEY = Regex("[0-9a-f]{64}")
         /** Internal marker: worth another try over the default route. Never leaves this class. */
         private val CONNECT_FAILED = EchoReply.Refused("")
         const val PATH_INFO = "/api/info"

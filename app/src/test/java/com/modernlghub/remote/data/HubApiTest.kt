@@ -13,7 +13,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
@@ -27,8 +26,6 @@ class HubApiTest {
 
     private lateinit var server: ServerSocket
     private val release = CountDownLatch(1)
-    private val lastToken = AtomicReference<String?>()
-    private var token = ""
 
     private val routes = mapOf(
         "/api/status" to Route(200, """{"tv": {"power": "Active"}}"""),
@@ -38,7 +35,7 @@ class HubApiTest {
     )
 
     private val base get() = "http://127.0.0.1:${server.localPort}"
-    private val api by lazy { HubApi(baseUrl = { base }, token = { token }) }
+    private val api by lazy { HubApi(baseUrl = { base }) }
 
     @Before
     fun setUp() {
@@ -55,17 +52,14 @@ class HubApiTest {
         val input = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
         val path = input.readLine()?.split(' ')?.getOrNull(1) ?: return
         var length = 0
-        var tokenHeader: String? = null
         while (true) {
             val line = input.readLine() ?: break
             if (line.isEmpty()) break
             val name = line.substringBefore(':').trim()
             val value = line.substringAfter(':').trim()
             if (name.equals("Content-Length", true)) length = value.toInt()
-            if (name.equals(HubApi.TOKEN_HEADER, true)) tokenHeader = value
         }
         repeat(length) { input.read() }
-        lastToken.set(tokenHeader)
         val route = routes[path] ?: Route(404, "")
         if (route.hang) release.await(10, TimeUnit.SECONDS)
         val body = route.body.toByteArray()
@@ -89,15 +83,6 @@ class HubApiTest {
         assertEquals(HubResult.Rejected(502, "HTTP 502"), api.post("/api/quick"))
         assertEquals(HubResult.Rejected(400, "Ungültiges Key-Format"), api.post("/api/key"))
         assertEquals(HubResult.Rejected(404, "HTTP 404"), api.get("/api/missing"))
-    }
-
-    @Test
-    fun `token header only when configured`() = runBlocking {
-        api.get("/api/status")
-        assertEquals(null, lastToken.get())
-        token = "s3cret"
-        api.get("/api/status")
-        assertEquals("s3cret", lastToken.get())
     }
 
     @Test

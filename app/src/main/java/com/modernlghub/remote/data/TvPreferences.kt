@@ -41,7 +41,7 @@ class TvPreferences(context: Context) {
     /** Bare host, used for Wake-on-LAN unicast and the webOS pointer socket. */
     val tvHost: String get() = HubApi.hostOf(baseUrl)
 
-    /** Shared secret if the hub runs with GEMINI_TOKEN; sent as X-Hub-Token. Empty = none. */
+    /** Shared secret if the hub runs with GEMINI_TOKEN; sent as X-Hub-Token. Typed in or told by the Echo Show. Empty = none. */
     var hubToken: String
         get() = secrets.getString(KEY_HUB_TOKEN, "") ?: ""
         set(value) = secrets.edit().putString(KEY_HUB_TOKEN, value.trim()).apply()
@@ -144,12 +144,25 @@ class TvPreferences(context: Context) {
     /** Optional shared token for Echo Show Reminder Hub (`X-Echo-Token`). Stored in [SECRETS_FILE]. */
     var echoHubToken: String
         get() = secrets.getString(KEY_ECHO_HUB_TOKEN, "") ?: ""
-        set(value) = secrets.edit().putString(KEY_ECHO_HUB_TOKEN, value.trim()).apply()
+        set(value) {
+            if (value.trim() != echoHubToken) secrets.edit().putString(KEY_ECHO_HUB_TOKEN, value.trim()).remove(KEY_ECHO_KEY).apply()
+        }
 
     /** Code shown on the Echo Show; opens its status and camera (`X-Echo-Code`). Stored in [SECRETS_FILE]. */
     var echoPairCode: String
         get() = secrets.getString(KEY_ECHO_PAIR_CODE, "") ?: ""
-        set(value) = secrets.edit().putString(KEY_ECHO_PAIR_CODE, value.filter { it.isLetterOrDigit() }.uppercase()).apply()
+        set(value) = secrets.edit()
+            .putString(KEY_ECHO_PAIR_CODE, value.filter { it.isLetterOrDigit() }.uppercase())
+            .remove(KEY_ECHO_KEY)
+            .apply()
+
+    /**
+     * By this the Echo Show that took the code or token is recognised ([Proof]). It tells it with its first answer; a new
+     * code or token means getting to know it again. Stored in [SECRETS_FILE].
+     */
+    var echoKey: String
+        get() = secrets.getString(KEY_ECHO_KEY, "") ?: ""
+        set(value) = secrets.edit().putString(KEY_ECHO_KEY, value).apply()
 
     /** Extra clockwise turn of the camera picture, in case the Echo Show reports its camera wrongly. */
     var cameraTurn: Int
@@ -209,6 +222,7 @@ class TvPreferences(context: Context) {
         private const val KEY_ECHO_HUB_URL = "echo_hub_url"
         private const val KEY_ECHO_HUB_TOKEN = "echo_hub_token"
         private const val KEY_ECHO_PAIR_CODE = "echo_pair_code"
+        private const val KEY_ECHO_KEY = "echo_key"
         private const val KEY_CAMERA_TURN = "camera_turn"
         private const val KEY_NTFY_TOPIC = "ntfy_topic"
         private const val KEY_NTFY_BASE_URL = "ntfy_base_url"

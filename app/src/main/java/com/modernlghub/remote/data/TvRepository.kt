@@ -34,6 +34,7 @@ import com.modernlghub.remote.system.SmartHomeWidgetProvider
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 data class TvState(
     val connection: Connection = Connection.CONNECTING,
@@ -101,14 +102,39 @@ class TvRepository private constructor(private val appContext: Context) {
     /** Local networks (Wi-Fi/Ethernet), also while a VPN is the default network. */
     val lan = LanMonitor(appContext)
 
-    val api = HubApi(baseUrl = { prefs.baseUrl }, token = { prefs.hubToken }, socketFactoryFor = lan::socketFactoryFor)
+    val api = HubApi(
+        baseUrl = { prefs.baseUrl },
+        token = { prefs.hubToken },
+        socketFactoryFor = lan::socketFactoryFor,
+        network = lan::currentNetworks,
+        findToken = ::askEchoForToken,
+    )
     val echoClient = EchoReminderClient(
         baseUrl = { prefs.echoHubUrl },
         token = { prefs.echoHubToken },
         pairCode = { prefs.echoPairCode },
+        key = { prefs.echoKey },
+        onKey = { prefs.echoKey = it },
         socketFactoryFor = lan::socketFactoryFor,
+        network = lan::currentNetworks,
     )
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** In which situation and when the Echo Show was last asked for the token of the hub. */
+    private val lastTokenQuestion = AtomicReference<Pair<List<Any>, Long>?>(null)
+
+    /** The hub refuses. The Echo Show may know the token, so nobody has to type it here. True if there is a new one. */
+    private suspend fun askEchoForToken(): Boolean {
+        val situation = listOf(prefs.echoHubUrl, prefs.echoPairCode, prefs.echoHubToken, lan.currentNetworks())
+        val now = monotonicMillis()
+        val last = lastTokenQuestion.get()
+        if (last != null && last.first == situation && now - last.second < TOKEN_QUESTION_MS) return false
+        if (!lastTokenQuestion.compareAndSet(last, situation to now)) return false
+        val token = echoClient.fetchTvPassword() ?: return false
+        if (token == prefs.hubToken) return false
+        prefs.hubToken = token
+        return true
+    }
 
     private val _reminderConfigVersion = MutableStateFlow(0)
     /** Bumped whenever Echo Show / ntfy settings change so background listeners reconfigure live. */
@@ -640,13 +666,18 @@ class TvRepository private constructor(private val appContext: Context) {
         return reply
     }
 
+    /** Whether other keys may be told to whoever answers at the address of the hub. Asks if that is not known in this network yet. */
+    suspend fun hubIsFamiliar(): Boolean = api.hubIsFamiliar || (refresh() && api.hubIsFamiliar)
+
     /** Returns null on success, otherwise a message for the user. */
-    suspend fun saveGeminiKey(key: String): String? =
-        when (val res = api.post(HubPaths.GEMINI_KEY, JSONObject().put("api_key", key.trim()))) {
+    suspend fun saveGeminiKey(key: String): String? {
+        if (!hubIsFamiliar()) return "Nicht gesendet: Es antwortet kein Hub, der den Token aus den Einstellungen kennt"
+        return when (val res = api.post(HubPaths.GEMINI_KEY, JSONObject().put("api_key", key.trim()))) {
             is HubResult.Ok -> if (res.json().bool("success", true)) null else "Schlüssel wurde nicht gespeichert"
             is HubResult.Rejected -> res.message
             HubResult.Unreachable -> "Hub nicht erreichbar"
         }
+    }
 
     // ---------------------------------------------------------------- Wake-on-LAN & discovery
 
@@ -790,6 +821,7 @@ class TvRepository private constructor(private val appContext: Context) {
         private const val MAX_VOLUME_STEPS = 10
         private const val APPS_MAX_AGE_MS = 10 * 60_000L
         private const val APPS_RETRY_MS = 30_000L
+        private const val TOKEN_QUESTION_MS = 30_000L
         private const val WAKE_POLLS = 12
         private const val WAKE_POLL_MS = 2_000L
         private val WAKE_RESEND_AT = setOf(1, 3)

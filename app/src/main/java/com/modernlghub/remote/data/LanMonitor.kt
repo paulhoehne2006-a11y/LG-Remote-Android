@@ -123,6 +123,9 @@ class LanMonitor(context: Context) {
         return networkFor(host)?.socketFactory
     }
 
+    /** Differs after every change of network, so what was found out about a device in the last one is not used in the next. */
+    fun currentNetworks(): Any = listOf(runCatching { cm?.activeNetwork }.getOrNull(), known.toSet())
+
     /** Waits briefly for the first network callbacks in a freshly started process. */
     suspend fun awaitSettled(timeoutMs: Long = 600): Boolean {
         if (!settled) withTimeoutOrNull(timeoutMs) { available.first { it } }

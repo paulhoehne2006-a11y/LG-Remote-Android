@@ -58,6 +58,18 @@ einmalige Kopplung am TV, nur Gemini nutzt die Google-Cloud.
 2. APK aus den [Releases](../../releases/tag/latest) installieren.
 3. App öffnen → **Einstellungen** → *Im WLAN suchen* (oder IP von Hand eintragen).
 
+### Kennwort für den Fernseher
+
+Mit `GEMINI_TOKEN` auf dem Fernseher nimmt der Hub nur noch Geräte an, die diesen Token kennen (ab Hub 2.6.0,
+mindestens 20 Zeichen). Hat der Echo Show denselben Token (`TV_HUB_TOKEN`), holt ihn die App von dort, sobald unter
+**Zuhause** der Code eingegeben ist. Sonst trägst du ihn in den Einstellungen ein.
+
+Code und Token gehen unverschlüsselt durchs WLAN, und in einem fremden WLAN kann irgendein Gerät die Adresse des
+Fernsehers haben. Deshalb lässt sich die App vorher beweisen, wer antwortet (`data/Proof.kt`): Sie stellt eine zufällige
+Frage, die nur beantworten kann, wer den Schlüssel kennt. Den Schlüssel des Echo Show lernt sie bei der ersten Antwort
+auf den Code, deshalb den Code nur zu Hause oder über das eigene VPN eingeben. Wer im eigenen WLAN mitlesen kann, sieht
+beides trotzdem.
+
 ## Bauen
 
 ```bash
@@ -95,6 +107,8 @@ lassen sich keine Updates mehr über die installierte App spielen.
 | --- | --- |
 | `data/TvRepository.kt` | Zustand des Fernsehers, Polling bei sichtbarer UI oder aktiver Live-Steuerung, geordnete Tasten-Queue, Wake-on-LAN, Hub-Suche |
 | `data/HubApi.kt` | HTTP zum Hub mit eigenen Timeouts pro Aufruf |
+| `data/EchoReminderClient.kt` | Echo Show im WLAN (Port 8765) und Erinnerungen über ntfy |
+| `data/Proof.kt` | Prüft, wer antwortet, bevor Code oder Token gesendet werden |
 | `data/WebOsPointerClient.kt` | Mauszeiger über webOS SSAP (`wss://tv:3001`), Kopplung wird gespeichert |
 | `ui/screens/` | Fernbedienung, Apps, Smart Home, Gemini, Einstellungen |
 | `system/` | Mini-Fernbedienung, Kachel, Widget, Verknüpfungen, Live-Steuerung |

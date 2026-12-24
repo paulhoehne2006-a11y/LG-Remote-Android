@@ -19,8 +19,8 @@ android {
         applicationId = "com.modernlghub.remote"
         minSdk = 29
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.9.0"
+        versionCode = 16
+        versionName = "2.10.0"
     }
 
     // Stable release key for in-app updates: CI writes it from the repository secrets

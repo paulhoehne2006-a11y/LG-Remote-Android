@@ -241,7 +241,8 @@ class EchoReminderContractTest {
 
             assertEquals(3, recorded.size)
             for (req in recorded) {
-                assertEquals("echo-secret-token", req.headers["x-echo-token"])
+                // Anybody could answer while the app is searching
+                assertEquals("echo-secret-token".takeIf { req.path != "/api/info" }, req.headers["x-echo-token"])
                 assertEquals("close", req.headers["connection"]?.lowercase())
             }
             val ackReq = recorded.last()
