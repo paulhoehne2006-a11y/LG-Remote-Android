@@ -47,6 +47,8 @@ data class EchoReminder(
  *    - Discovery: `GET /api/info` (body contains `"Gemini Show"`)
  *    - Poll: `GET /api/reminders`
  *    - Ack: `POST /api/reminders/ack` with `{"ids": [...]}`
+ *    - Status and live camera: `GET /api/status`, `GET /api/camera/live` (MJPEG), both need the
+ *      code shown on the Echo Show (`X-Echo-Code`) or the token
  *    - Optional auth header: `X-Echo-Token`
  *    - Always sends `Connection: close`.
  * 2. Worldwide `ntfy` SSE stream (`GET <ntfyBaseUrl>/<ntfyTopic>/sse[?since=<lastEventId>]`).
@@ -56,6 +58,7 @@ data class EchoReminder(
 class EchoReminderClient(
     private val baseUrl: () -> String,
     private val token: () -> String = { "" },
+    private val pairCode: () -> String = { "" },
     private val socketFactoryFor: (host: String) -> SocketFactory? = { null },
 ) {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -70,6 +73,8 @@ class EchoReminderClient(
             val t = token().trim()
             val builder = chain.request().newBuilder().header("Connection", "close")
             if (t.isNotEmpty()) builder.header(TOKEN_HEADER, t)
+            val code = pairCode().trim()
+            if (code.isNotEmpty()) builder.header(CODE_HEADER, code)
             chain.proceed(builder.build())
         }
         .build()
@@ -142,6 +147,65 @@ class EchoReminderClient(
         if (normalized.isEmpty()) return false
         val (code, body) = executeLan(normalized + PATH_INFO, timeoutMs) { get() } ?: return false
         return code in 200..299 && isEchoHubInfo(body)
+    }
+
+    /** How the Echo Show is doing. */
+    suspend fun fetchStatus(): EchoReply {
+        var status: EchoStatus? = null
+        val refused = openEcho(PATH_STATUS, readTimeoutMs = 5_000) { response ->
+            status = EchoStatus.parse(response.body?.string().orEmpty())
+        }
+        return refused ?: status?.let(EchoReply::Ok) ?: EchoReply.Offline
+    }
+
+    /**
+     * Plays the live camera until the coroutine is cancelled or the Echo Show ends it. [onFrame] gets
+     * each JPEG and its clockwise rotation on a network thread. Returns why it ended.
+     */
+    suspend fun streamCamera(onFrame: (jpeg: ByteArray, rotation: Int) -> Unit): EchoReply? =
+        openEcho(PATH_CAMERA, readTimeoutMs = 12_000) { response ->
+            val rotation = response.header("X-Rotation")?.toIntOrNull() ?: 0
+            val source = response.body?.source() ?: return@openEcho
+            while (true) onFrame(Mjpeg.next(source) ?: break, rotation)
+        }
+
+    /**
+     * GET on the Echo Show with time limits that also fit a VPN over mobile data. [read] consumes a
+     * successful answer; the call is aborted at once when the coroutine is cancelled.
+     * Returns null after a successful answer, else why there was none.
+     */
+    private suspend fun openEcho(path: String, readTimeoutMs: Long, read: (Response) -> Unit): EchoReply? {
+        val request = runCatching { Request.Builder().url(normalizeEchoUrl(baseUrl()) + path).build() }.getOrNull()
+            ?: return EchoReply.Offline
+        val host = request.url.host
+        val bound = boundClientFor(host)
+        val first = openWith(bound ?: lanClient, request, readTimeoutMs, read)
+        if (bound == null || first !== CONNECT_FAILED) return first.orOffline()
+        unboundHosts.add(host)
+        return openWith(lanClient, request, readTimeoutMs, read).orOffline()
+    }
+
+    private fun EchoReply?.orOffline() = if (this === CONNECT_FAILED) EchoReply.Offline else this
+
+    private suspend fun openWith(client: OkHttpClient, request: Request, readTimeoutMs: Long, read: (Response) -> Unit): EchoReply? {
+        val call = client.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+            .build().newCall(request)
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) =
+                    cont.resume(if (isConnectFailure(e)) CONNECT_FAILED else EchoReply.Offline)
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching {
+                        response.use { if (it.isSuccessful) { read(it); null } else EchoReply.refused(it.code, it.body?.string().orEmpty()) }
+                    }.getOrDefault(EchoReply.Offline)
+                    cont.resume(result)
+                }
+            })
+        }
     }
 
     /** Polls `GET /api/reminders`. Returns null on unreachable/error, or parsed list on HTTP 2xx. */
@@ -306,6 +370,11 @@ class EchoReminderClient(
         const val DEFAULT_PORT = 8765
         const val DEFAULT_NTFY_BASE_URL = "https://ntfy.sh"
         const val TOKEN_HEADER = "X-Echo-Token"
+        const val CODE_HEADER = "X-Echo-Code"
+        const val PATH_STATUS = "/api/status"
+        const val PATH_CAMERA = "/api/camera/live"
+        /** Internal marker: worth another try over the default route. Never leaves this class. */
+        private val CONNECT_FAILED = EchoReply.Refused("")
         const val PATH_INFO = "/api/info"
         const val PATH_REMINDERS = "/api/reminders"
         const val PATH_REMINDERS_ACK = "/api/reminders/ack"

@@ -15,6 +15,9 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.modernlghub.remote.data.Connection
+import com.modernlghub.remote.data.EchoReply
+import com.modernlghub.remote.data.EchoStatus
+import com.modernlghub.remote.data.EchoTimer
 import com.modernlghub.remote.data.TvAction
 import com.modernlghub.remote.data.WebOsPointerClient
 import com.modernlghub.remote.system.OverlayActions
@@ -23,6 +26,9 @@ import com.modernlghub.remote.ui.components.CursorPadSurface
 import com.modernlghub.remote.ui.screens.AppsScreen
 import com.modernlghub.remote.ui.screens.AssistantScreen
 import com.modernlghub.remote.ui.screens.ChatMessage
+import com.modernlghub.remote.ui.screens.CameraView
+import com.modernlghub.remote.ui.screens.HomeContent
+import com.modernlghub.remote.ui.screens.HomeUi
 import com.modernlghub.remote.ui.screens.PadMode
 import com.modernlghub.remote.ui.screens.RemoteScreen
 import com.modernlghub.remote.ui.screens.RemoteSetup
@@ -147,6 +153,34 @@ class ScreenshotTest {
             SmartHomeScreen(Fixtures.devices, false, false, emptyMap(), "bar", {}, {}, {}, { _, _ -> }, {}, m)
         }
     }
+
+    private val echo = EchoStatus(
+        version = "4.0", uptimeSec = 93_784, voice = "Sprache bereit", wifiDbm = -58,
+        memoryFreeMb = 312, memoryTotalMb = 960, storageFreeMb = 2100, storageTotalMb = 5200,
+        lampsOn = 2, lampsTotal = 7, music = "Midnight City · M83", seesTv = true,
+        timers = listOf(EchoTimer("Wecker", 1_766_640_600_000, true)), cameraExists = true, cameraAllowed = true,
+    )
+
+    @Test fun home() = shoot("home") {
+        Frame { m -> HomeContent(HomeUi(true, EchoReply.Ok(echo)), Fixtures.tv(), m) }
+    }
+
+    @Test fun homeLive() = shoot("home_live") {
+        val picture = androidx.compose.ui.graphics.ImageBitmap(640, 480).also {
+            androidx.compose.ui.graphics.Canvas(it).drawRect(0f, 0f, 640f, 480f, androidx.compose.ui.graphics.Paint().apply { color = Color(0xFF4A5A6A) })
+        }
+        Frame { m -> HomeContent(HomeUi(true, EchoReply.Ok(echo), camera = CameraView.Live(picture)), Fixtures.tv(), m) }
+    }
+
+    @Test fun homeCode() = shoot("home_code") {
+        Frame { m -> HomeContent(HomeUi(true, EchoReply.NeedsCode, codeRejected = true), Fixtures.tv(connection = Connection.OFFLINE), m) }
+    }
+
+    @Test fun homeOffline() = shoot("home_offline") {
+        Frame { m -> HomeContent(HomeUi(true, EchoReply.Offline), Fixtures.tv(), m) }
+    }
+
+    @Test fun homeSetup() = shoot("home_setup") { Frame { m -> HomeContent(HomeUi(false, searchFailed = true), Fixtures.tv(), m) } }
 
     @Test fun assistant() = shoot("assistant") {
         Frame { m -> AssistantScreen(emptyList(), false, true, true, { true }, {}, {}, { null }, m) }

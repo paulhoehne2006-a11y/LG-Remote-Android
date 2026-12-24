@@ -29,6 +29,7 @@ einmalige Kopplung am TV, nur Gemini nutzt die Google-Cloud.
 **Weitere Bereiche**
 - **Apps** – alle Apps und HDMI-Eingänge mit echten Icons vom Fernseher
 - **Smart Home** – WiZ-Lampen und Tapo-Steckdosen, lokal über den Hub, nach Räumen sortiert; Lampen mit Helligkeit, Farbe, Sättigung und Weißlicht (lange drücken oder Regler-Symbol)
+- **Zuhause** – Live-Kamera und Zustand des Echo Show (GeminiShowApp: Sprache, WLAN, Speicher, Lampen, Musik, Timer) und des Fernsehers auf einen Blick. Einmal den Code eintippen, der auf dem Echo Show unter *System → Handy-App* steht. Unterwegs über ein VPN ins Heimnetz
 - **Gemini** – Befehle per Text oder Sprache („Display aus, Musik soll weiterlaufen“)
 
 **System-Integration (One UI)**
