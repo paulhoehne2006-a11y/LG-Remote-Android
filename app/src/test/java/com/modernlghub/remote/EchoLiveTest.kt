@@ -31,7 +31,7 @@ import kotlin.concurrent.thread
 class EchoLiveTest {
 
     private val statusJson = """
-        {"version":"4.0","uptime_s":93784,"voice":{"text":"Sprache bereit","ok":true},"wifi_dbm":-58,
+        {"version":"4.0","uptime_s":93784,"voice":{"text":"Sprache bereit","ok":true},"wifi_dbm":-58,"cpu_percent":34,"temp_c":52,
          "memory":{"free_mb":312,"total_mb":960},"storage":{"free_mb":2100,"total_mb":5200},
          "lamps":{"on":2,"total":7},"music":{"title":"Song","artist":"Band"},
          "timers":[{"label":"Pizza","end_at":2000,"alarm":false},{"label":"Wecker","end_at":1000,"alarm":true}],
@@ -68,10 +68,12 @@ class EchoLiveTest {
         assertEquals("Song · Band", s.music)
         assertEquals(listOf("Wecker", "Pizza"), s.timers.map { it.label })
         assertEquals("", s.lastCrash)
+        assertEquals(34 to 52, s.cpuPercent to s.tempC)
         assertTrue(s.cameraAllowed)
         val bare = EchoStatus.parse("""{"camera":{},"music":null,"wifi_dbm":null}""")!!
         assertEquals("", bare.music)
         assertNull(bare.wifiDbm)
+        assertNull(bare.cpuPercent)
         assertNull(EchoStatus.parse("<html>"))
         assertNull(EchoStatus.parse("{}"))
     }

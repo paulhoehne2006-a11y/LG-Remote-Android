@@ -159,7 +159,7 @@ class ScreenshotTest {
     }
 
     private val echo = EchoStatus(
-        version = "4.0", uptimeSec = 93_784, voice = "Sprache bereit", wifiDbm = -58,
+        version = "4.0", uptimeSec = 93_784, voice = "Sprache bereit", wifiDbm = -58, cpuPercent = 34, tempC = 52,
         memoryFreeMb = 312, memoryTotalMb = 960, storageFreeMb = 2100, storageTotalMb = 5200,
         lampsOn = 2, lampsTotal = 7, music = "Midnight City · M83", seesTv = true,
         timers = listOf(

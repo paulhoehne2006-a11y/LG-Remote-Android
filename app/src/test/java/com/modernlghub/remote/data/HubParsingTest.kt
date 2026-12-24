@@ -31,6 +31,13 @@ class HubParsingTest {
     }
 
     @Test
+    fun `load is optional`() {
+        val s = TvStatus.parse("""{"tv": {}, "system": {"cpu_percent": 37}}""")
+        assertEquals(37, s.cpuPercent)
+        assertNull(TvStatus.parse(statusJson).cpuPercent)
+    }
+
+    @Test
     fun `unknown app and screen-off are handled`() {
         val s = TvStatus.parse(
             """{"has_key": false, "tv": {"power": "Screen Off", "screen_off": true, "current_app": "Unknown",
