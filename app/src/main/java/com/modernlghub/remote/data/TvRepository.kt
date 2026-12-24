@@ -105,6 +105,7 @@ class TvRepository private constructor(private val appContext: Context) {
     val echoClient = EchoReminderClient(
         baseUrl = { prefs.echoHubUrl },
         token = { prefs.echoHubToken },
+        pairCode = { prefs.echoPairCode },
         socketFactoryFor = lan::socketFactoryFor,
     )
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

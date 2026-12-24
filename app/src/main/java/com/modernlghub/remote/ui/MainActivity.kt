@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material3.Icon
@@ -59,6 +60,8 @@ import com.modernlghub.remote.ui.screens.AppsScreen
 import com.modernlghub.remote.ui.screens.AssistantController
 import com.modernlghub.remote.ui.screens.AssistantScreen
 import com.modernlghub.remote.ui.screens.ChatSaver
+import com.modernlghub.remote.ui.screens.HomeController
+import com.modernlghub.remote.ui.screens.HomeScreen
 import com.modernlghub.remote.ui.screens.RemoteIntent
 import com.modernlghub.remote.ui.screens.RemoteScreen
 import com.modernlghub.remote.ui.screens.RemoteSetup
@@ -105,7 +108,7 @@ class MainActivity : ComponentActivity() {
 
     /** Exported activity: anything but a known tab index is ignored. */
     private fun tabFrom(intent: Intent?): Int? =
-        runCatching { intent?.getIntExtra(EXTRA_TAB, -1) }.getOrNull()?.takeIf { it in 0..3 }
+        runCatching { intent?.getIntExtra(EXTRA_TAB, -1) }.getOrNull()?.takeIf { it in TABS.indices }
 
     companion object {
         const val EXTRA_TAB = "com.modernlghub.remote.extra.TAB"
@@ -146,10 +149,11 @@ private data class Tab(val label: String, val icon: ImageVector)
 
 /** Bottom navigation. The same names are used for the screen titles. */
 private val TABS = listOf(
-    Tab("Fernbedienung", Icons.Rounded.SettingsRemote),
+    Tab("Fernseher", Icons.Rounded.SettingsRemote),
     Tab("Apps", Icons.Rounded.Apps),
     Tab("Smart Home", Icons.Rounded.Lightbulb),
     Tab("Gemini", Icons.Rounded.AutoAwesome),
+    Tab("Zuhause", Icons.Rounded.Home),
 )
 
 private const val SETTINGS = -1
@@ -179,6 +183,16 @@ private fun MainContent(repo: TvRepository, requestedTab: MutableStateFlow<Int?>
         SmartHomeController(scope, repo::smartDevices, repo::toggleDevice) { id, c ->
             repo.setDevice(id, c.on, c.brightness, c.color, c.kelvin)
         }
+    }
+    val home = remember {
+        HomeController(
+            scope = scope,
+            prefs = repo.prefs,
+            loadStatus = repo.echoClient::fetchStatus,
+            playCamera = repo.echoClient::streamCamera,
+            findEcho = repo::discoverEchoHub,
+            onAddressFound = repo::notifyReminderConfigChanged,
+        )
     }
     // Per-tab saveable state (search text, scroll position) is kept while another tab is shown.
     val tabStates = rememberSaveableStateHolder()
@@ -275,6 +289,7 @@ private fun MainContent(repo: TvRepository, requestedTab: MutableStateFlow<Int?>
                         saveKey = { key -> repo.saveGeminiKey(key).also { if (it == null) repo.refresh() } },
                         modifier = content.imePadding(),
                     )
+                    4 -> HomeScreen(home, state, modifier = content)
                     else -> RemoteScreen(
                         state = state,
                         padMode = padMode,

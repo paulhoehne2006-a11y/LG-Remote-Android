@@ -146,6 +146,16 @@ class TvPreferences(context: Context) {
         get() = secrets.getString(KEY_ECHO_HUB_TOKEN, "") ?: ""
         set(value) = secrets.edit().putString(KEY_ECHO_HUB_TOKEN, value.trim()).apply()
 
+    /** Code shown on the Echo Show; opens its status and camera (`X-Echo-Code`). Stored in [SECRETS_FILE]. */
+    var echoPairCode: String
+        get() = secrets.getString(KEY_ECHO_PAIR_CODE, "") ?: ""
+        set(value) = secrets.edit().putString(KEY_ECHO_PAIR_CODE, value.filter { it.isLetterOrDigit() }.uppercase()).apply()
+
+    /** Extra clockwise turn of the camera picture, in case the Echo Show reports its camera wrongly. */
+    var cameraTurn: Int
+        get() = prefs.getInt(KEY_CAMERA_TURN, 0)
+        set(value) = prefs.edit().putInt(KEY_CAMERA_TURN, value.mod(360)).apply()
+
     /** Secret topic name for worldwide `ntfy` SSE push. Stored in [SECRETS_FILE]. */
     var ntfyTopic: String
         get() = secrets.getString(KEY_NTFY_TOPIC, "") ?: ""
@@ -198,6 +208,8 @@ class TvPreferences(context: Context) {
         private const val KEY_REMINDERS_ENABLED = "reminders_enabled"
         private const val KEY_ECHO_HUB_URL = "echo_hub_url"
         private const val KEY_ECHO_HUB_TOKEN = "echo_hub_token"
+        private const val KEY_ECHO_PAIR_CODE = "echo_pair_code"
+        private const val KEY_CAMERA_TURN = "camera_turn"
         private const val KEY_NTFY_TOPIC = "ntfy_topic"
         private const val KEY_NTFY_BASE_URL = "ntfy_base_url"
         private const val KEY_LAST_NTFY_EVENT_ID = "last_ntfy_event_id"
