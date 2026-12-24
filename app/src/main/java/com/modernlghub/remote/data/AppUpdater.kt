@@ -7,12 +7,17 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.annotation.VisibleForTesting
 import com.modernlghub.remote.BuildConfig
 import com.modernlghub.remote.system.UpdateInstallReceiver
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -45,6 +50,17 @@ sealed interface UpdateState {
     data class Failed(val message: String, val info: UpdateInfo? = null) : UpdateState
 }
 
+/** The version this state is about, if any. */
+val UpdateState.target: UpdateInfo?
+    get() = when (this) {
+        is UpdateState.Available -> info
+        is UpdateState.Downloading -> info
+        is UpdateState.Installing -> info
+        is UpdateState.NeedsPermission -> info
+        is UpdateState.Failed -> info
+        UpdateState.Idle, UpdateState.Checking, UpdateState.UpToDate -> null
+    }
+
 /**
  * In-app update from the repository's "latest" release: checks version.json, downloads
  * LG-Remote.apk and hands it to Android's PackageInstaller (the user confirms the install).
@@ -56,9 +72,20 @@ object AppUpdater {
     private const val RELEASE_BASE = "https://github.com/paulhoehne2006-a11y/LG-Remote-Android/releases/download/latest/"
     const val VERSION_URL = RELEASE_BASE + "version.json"
     const val APK_URL = RELEASE_BASE + "LG-Remote.apk"
+    /** Where the APK comes from; tests point it at a local server. */
+    internal var apkUrl = APK_URL
+    private const val BLOCKED_HINT = "Bei Samsung kann die „Automatische Sperre“ schuld sein: " +
+        "Einstellungen → Sicherheit und Datenschutz → Automatische Sperre kurz ausschalten."
     private const val PREFS = "app_updater"
     private const val KEY_LAST_CHECK = "last_check"
+    private const val KEY_AWAITING_PERMISSION = "awaiting_permission"
     private const val AUTO_CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
+
+    /** How long Android may take to report back once the user has returned from its dialog. */
+    internal var dialogGraceMs = 3_000L
+
+    // Not the screen's scope: leaving the settings must not strand a running check or download.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -75,16 +102,22 @@ object AppUpdater {
     suspend fun autoCheck(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong(KEY_LAST_CHECK, 0) < AUTO_CHECK_EVERY_MS) return
+        // Android may kill the app while the user grants the permission: offer the update again then.
+        val interrupted = prefs.getBoolean(KEY_AWAITING_PERMISSION, false)
+        if (!interrupted && now - prefs.getLong(KEY_LAST_CHECK, 0) < AUTO_CHECK_EVERY_MS) return
         if (_state.value !is UpdateState.Idle) return
         val info = fetchLatest() ?: return
-        prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+        prefs.edit().putLong(KEY_LAST_CHECK, now).remove(KEY_AWAITING_PERMISSION).apply()
         if (isNewer(info)) _state.value = UpdateState.Available(info)
     }
 
     /** Manual check from the settings. */
-    suspend fun check() {
+    fun startCheck() {
         _state.value = UpdateState.Checking
+        scope.launch { check() }
+    }
+
+    private suspend fun check() {
         val info = fetchLatest()
         _state.value = when {
             info == null -> UpdateState.Failed("GitHub nicht erreichbar. Bist du online?")
@@ -104,13 +137,42 @@ object AppUpdater {
     }
 
     /** Downloads the APK, checks it and starts the install. Progress and result go to [state]. */
-    suspend fun install(context: Context, info: UpdateInfo) {
+    fun startInstall(context: Context, info: UpdateInfo) {
         val app = context.applicationContext
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
+        val before = _state.value
+        if (before is UpdateState.Downloading) return
+        if (!canInstall(app)) {
+            setAwaitingPermission(app, true)
             _state.value = UpdateState.NeedsPermission(info)
             return
         }
-        _state.value = UpdateState.Downloading(info, 0f)
+        setAwaitingPermission(app, false)
+        if (_state.compareAndSet(before, UpdateState.Downloading(info, 0f))) scope.launch { install(app, info) }
+    }
+
+    /**
+     * The settings are visible again, possibly after one of Android's own screens: go on once the
+     * permission is there, and stop waiting for an install dialog that ended without a verdict
+     * (Samsung's "Automatische Sperre" can swallow it).
+     */
+    fun onResume(context: Context) {
+        when (val current = _state.value) {
+            is UpdateState.NeedsPermission -> if (canInstall(context)) startInstall(context, current.info)
+            is UpdateState.Installing -> scope.launch {
+                delay(dialogGraceMs)
+                _state.compareAndSet(current, UpdateState.Failed("Android hat die Installation nicht abgeschlossen. $BLOCKED_HINT", current.info))
+            }
+            else -> Unit
+        }
+    }
+
+    private fun canInstall(context: Context) = context.packageManager.canRequestPackageInstalls()
+
+    private fun setAwaitingPermission(context: Context, waiting: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AWAITING_PERMISSION, waiting).apply()
+    }
+
+    private suspend fun install(app: Context, info: UpdateInfo) {
         val apk = download(app, info) ?: return
         val problem = withContext(Dispatchers.IO) { verify(app, apk, info) }
         if (problem != null) {
@@ -127,7 +189,7 @@ object AppUpdater {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "LG-Remote.apk")
         val result = runCatching {
-            http.newCall(Request.Builder().url(APK_URL).build()).execute().use { resp ->
+            http.newCall(Request.Builder().url(apkUrl).build()).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val body = resp.body ?: error("leere Antwort")
                 val total = body.contentLength().takeIf { it > 0 } ?: info.size
@@ -233,17 +295,21 @@ object AppUpdater {
 
     /** Called by [UpdateInstallReceiver] with the installer's verdict. */
     internal fun onInstallResult(status: Int, message: String?) {
-        val info = (_state.value as? UpdateState.Installing)?.info
+        val info = _state.value.target
         _state.value = when (status) {
             // On success Android replaces (and kills) this process; nothing to show.
             PackageInstaller.STATUS_SUCCESS -> UpdateState.Idle
             PackageInstaller.STATUS_FAILURE_ABORTED -> info?.let { UpdateState.Available(it) } ?: UpdateState.Idle
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
                 UpdateState.Failed("Android lehnt das Update ab (Signatur passt nicht). Deinstalliere die App einmal und installiere sie neu.", info)
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> UpdateState.Failed("Android hat die Installation blockiert. $BLOCKED_HINT", info)
             PackageInstaller.STATUS_FAILURE_STORAGE -> UpdateState.Failed("Nicht genug Speicherplatz für das Update.", info)
             else -> UpdateState.Failed("Installation fehlgeschlagen${message?.let { ": $it" } ?: ""}", info)
         }
     }
+
+    @VisibleForTesting
+    internal fun showForTest(state: UpdateState) { _state.value = state }
 
     fun dismiss() {
         if (_state.value !is UpdateState.Downloading && _state.value !is UpdateState.Installing) _state.value = UpdateState.Idle
