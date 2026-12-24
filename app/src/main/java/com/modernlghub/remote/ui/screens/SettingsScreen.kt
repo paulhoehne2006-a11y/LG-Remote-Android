@@ -67,6 +67,7 @@ import android.net.Uri
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.modernlghub.remote.data.AppUpdater
 import com.modernlghub.remote.data.EchoReminderClient
@@ -76,6 +77,7 @@ import com.modernlghub.remote.system.SmartHomeWidgetProvider
 import com.modernlghub.remote.system.WidgetPrefs
 import com.modernlghub.remote.data.UpdateInfo
 import com.modernlghub.remote.data.UpdateState
+import com.modernlghub.remote.data.target
 import com.modernlghub.remote.BuildConfig
 import com.modernlghub.remote.R
 import com.modernlghub.remote.data.Connection
@@ -220,6 +222,11 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
     }
     BackHandler(onBack = leave)
 
+    LifecycleResumeEffect(Unit) {
+        AppUpdater.onResume(context)
+        onPauseOrDispose { }
+    }
+
     SettingsContent(
         connection = state.connection,
         connectedTo = prefs.baseUrl.removePrefix("http://"),
@@ -329,11 +336,15 @@ fun SettingsScreen(repo: TvRepository, state: TvState, onBack: () -> Unit, modif
             SmartHomeWidgetProvider.notifyChanged(context)
         },
         update = update,
-        onCheckUpdate = { scope.launch { AppUpdater.check() } },
-        onInstallUpdate = { info -> scope.launch { AppUpdater.install(context, info) } },
+        onCheckUpdate = AppUpdater::startCheck,
+        onInstallUpdate = { info -> AppUpdater.startInstall(context, info) },
         onAllowInstalls = {
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+        },
+        onOpenDownload = {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.APK_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(intent) }
         },
         onBack = leave,
@@ -378,6 +389,7 @@ fun SettingsContent(
     onCheckUpdate: () -> Unit = {},
     onInstallUpdate: (UpdateInfo) -> Unit = {},
     onAllowInstalls: () -> Unit = {},
+    onOpenDownload: () -> Unit = {},
     remindersEnabled: Boolean = true,
     onRemindersEnabled: (Boolean) -> Unit = {},
     echoUrl: String = "",
@@ -577,19 +589,20 @@ fun SettingsContent(
 
             Spacer(Modifier.height(Spacing.xl))
             SectionLabel("App")
-            Group { UpdateSection(version, update, onCheckUpdate, onInstallUpdate, onAllowInstalls) }
+            Group { UpdateSection(version, update, onCheckUpdate, onInstallUpdate, onAllowInstalls, onOpenDownload) }
         }
     }
 }
 
 /** Installed version, update check and install (see [AppUpdater]). */
 @Composable
-private fun UpdateSection(
+internal fun UpdateSection(
     version: String,
     update: UpdateState,
     onCheck: () -> Unit,
     onInstall: (UpdateInfo) -> Unit,
     onAllowInstalls: () -> Unit,
+    onOpenDownload: () -> Unit,
 ) {
     Text(version, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
     Spacer(Modifier.height(Spacing.xs))
@@ -600,7 +613,8 @@ private fun UpdateSection(
         is UpdateState.Available -> "Version ${update.info.versionName} ist verfügbar." to Accent
         is UpdateState.Downloading -> "Lade ${update.info.versionName} … ${(update.progress * 100).toInt()} %" to TextSecondary
         is UpdateState.Installing -> "Bestätige die Installation im Android-Dialog." to TextSecondary
-        is UpdateState.NeedsPermission -> "Erlaube dieser App einmal, Apps zu installieren, und tippe dann noch mal auf „Installieren“." to StatusWarn
+        is UpdateState.NeedsPermission -> "Android erlaubt LG Remote noch nicht, Updates zu installieren. Tippe auf „Erlauben“, schalte den Schalter ein und geh zurück – dann geht es von selbst weiter. " +
+            "Ist der Schalter ausgegraut, schalte bei Samsung kurz die „Automatische Sperre“ aus." to StatusWarn
         is UpdateState.Failed -> update.message to StatusOff
     }
     Text(
@@ -619,19 +633,18 @@ private fun UpdateSection(
         )
     }
     Spacer(Modifier.height(Spacing.m))
-    val target = when (update) {
-        is UpdateState.Available -> update.info
-        is UpdateState.NeedsPermission -> update.info
-        is UpdateState.Failed -> update.info
-        else -> null
-    }
+    val target = update.target
     ButtonRow {
-        if (target != null) {
+        if (update is UpdateState.NeedsPermission) {
+            PrimaryButton("Erlauben", onClick = onAllowInstalls)
+        } else if (target != null && (update is UpdateState.Available || update is UpdateState.Failed)) {
             PrimaryButton("Installieren", icon = Icons.Rounded.SystemUpdate, onClick = { onInstall(target) })
         }
-        if (update is UpdateState.NeedsPermission) {
-            SecondaryButton("Erlauben", onClick = onAllowInstalls)
-        } else {
+        if (target != null && (update is UpdateState.NeedsPermission || update is UpdateState.Failed)) {
+            // Way out when this app may not install: the browser has its own permission.
+            SecondaryButton("Im Browser laden", onClick = onOpenDownload)
+        }
+        if (update !is UpdateState.NeedsPermission) {
             val busy = update is UpdateState.Checking || update is UpdateState.Downloading || update is UpdateState.Installing
             SecondaryButton(
                 if (update is UpdateState.Checking) "Suche …" else "Nach Updates suchen",
